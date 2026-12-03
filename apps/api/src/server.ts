@@ -86,6 +86,10 @@ import {
   type LeaderboardRoutesOptions,
 } from './services/aggregate/leaderboardRoutes.js';
 import {
+  leaderboardsRoutes,
+  type LeaderboardsRoutesOptions,
+} from './services/leaderboards/routes.js';
+import {
   tripRoutes,
   type TripRoutesOptions,
 } from './services/trips/routes.js';
@@ -268,6 +272,12 @@ export interface BuildServerServices {
    * or Redis.
    */
   readonly leaderboard?: LeaderboardRoutesOptions;
+  /**
+   * Unified Leaderboards Hub routes (Feature: leaderboards):
+   * `GET /leaderboards/friends`, `GET /leaderboards/community/experiences`,
+   * and `GET /leaderboards/community/dishes`.
+   */
+  readonly leaderboards?: LeaderboardsRoutesOptions;
   /**
    * Trip_Service routes (task 13.3). Wires the Trip lifecycle, invite,
    * membership-management, and derived-read endpoints (R15.1, R15.3).
@@ -634,6 +644,10 @@ export function buildServer(
 
   if (services.leaderboard !== undefined) {
     void app.register(leaderboardRoutes(services.leaderboard));
+  }
+
+  if (services.leaderboards !== undefined) {
+    void app.register(leaderboardsRoutes(services.leaderboards));
   }
 
   if (services.trips !== undefined) {

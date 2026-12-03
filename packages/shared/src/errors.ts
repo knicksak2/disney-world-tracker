@@ -269,6 +269,10 @@ export const ERROR_CODES = [
   'account_deletion_confirmation_invalid',
   'trip_party_deleted',
 
+  // -- Leaderboards (leaderboards R1.4, R3.1) ----------------------------
+  'leaderboards_unavailable',
+  'leaderboards_timeout',
+
   // -- Catch-all --------------------------------------------------------
   // Used by the global Fastify error hook for unhandled exceptions; the
   // client never sees a raw stack or constraint name.
@@ -462,6 +466,10 @@ export const errorCodeToHttpStatus: { readonly [K in ErrorCode]: number } = {
   reauth_required: 403,
   account_deletion_confirmation_invalid: 400,
   trip_party_deleted: 409,
+
+  // Leaderboards
+  leaderboards_unavailable: 503,
+  leaderboards_timeout: 503,
 
   // Catch-all
   internal_error: 500,

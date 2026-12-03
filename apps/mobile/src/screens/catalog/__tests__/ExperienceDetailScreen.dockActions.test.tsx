@@ -10,7 +10,8 @@ import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 jest.mock('expo-secure-store', () => {
@@ -419,6 +420,52 @@ describe('ExperienceDetailScreen FloatingActionDock Actions', () => {
 
     // R16.4: Trip chip MUST be omitted when the user has only past trips
     expect(screen.queryByTestId('wait-context-trip')).toBeNull();
+  });
+
+  it('offsets both the floating dock and ScrollView bottom padding by the bottom safe-area inset', async () => {
+    const bottomInset = 48;
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0 },
+        mutations: { retry: false },
+      },
+    });
+    const Stack = createNativeStackNavigator();
+
+    render(
+      <SafeAreaProvider
+        initialMetrics={{
+          frame: { x: 0, y: 0, width: 390, height: 844 },
+          insets: { top: 0, bottom: bottomInset, left: 0, right: 0 },
+        }}
+      >
+        <QueryClientProvider client={client}>
+          <NavigationContainer>
+            <Stack.Navigator>
+              <Stack.Screen
+                name="ExperienceDetail"
+                component={ExperienceDetailScreen}
+                initialParams={{ experienceId: EXPERIENCE_ID, initialLens: 'today' }}
+              />
+            </Stack.Navigator>
+          </NavigationContainer>
+        </QueryClientProvider>
+      </SafeAreaProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('floating-action-dock')).toBeTruthy();
+    });
+
+    const dockStyle = StyleSheet.flatten(
+      screen.getByTestId('floating-action-dock').props.style,
+    );
+    expect(dockStyle.bottom).toBe(14 + bottomInset);
+
+    const scrollContentStyle = StyleSheet.flatten(
+      screen.getByTestId('experience-detail').props.contentContainerStyle,
+    );
+    expect(scrollContentStyle.paddingBottom).toBe(110 + bottomInset);
   });
 });
 

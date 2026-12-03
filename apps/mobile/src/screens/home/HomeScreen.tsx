@@ -508,11 +508,14 @@ export default function HomeScreen({ navigation }: Props): JSX.Element {
             </View>
             <Pressable
               onPress={() =>
-                navigation.navigate('Explore', { screen: 'CatalogList' } as any)
+                navigation.navigate('Leaderboards', {
+                  initialTab: 'community',
+                  initialCommunityKind: 'experiences',
+                })
               }
               hitSlop={8}
               accessibilityRole="link"
-              accessibilityLabel="See all experiences"
+              accessibilityLabel="See all leaderboards"
               testID="home-leaderboard-see-all"
             >
               <Text style={styles.sectionLink}>See All</Text>

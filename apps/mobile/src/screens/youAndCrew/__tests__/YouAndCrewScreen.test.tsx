@@ -235,6 +235,10 @@ describe('YouAndCrewScreen (Requirements 7.3, 7.4)', () => {
               name="Settings"
               component={() => <DummyScreen testID="screen-settings" />}
             />
+            <Stack.Screen
+              name={'Leaderboards' as any}
+              component={() => <DummyScreen testID="screen-leaderboards" />}
+            />
           </Stack.Navigator>
         </NavigationContainer>
       </QueryClientProvider>,
@@ -350,6 +354,20 @@ describe('YouAndCrewScreen (Requirements 7.3, 7.4)', () => {
 
     await waitFor(() => {
       expect(navRef.getCurrentRoute()?.name).toBe('FriendsSearch');
+    });
+  });
+
+  it('navigates to Leaderboards on Friends tab when Crew Leaderboards card is pressed', async () => {
+    setupApi();
+    const navRef = createNavigationContainerRef<any>();
+    renderScreen(navRef);
+
+    const btn = await screen.findByTestId('crew-leaderboards-entry-button');
+    fireEvent.press(btn);
+
+    await waitFor(() => {
+      expect(navRef.getCurrentRoute()?.name).toBe('Leaderboards');
+      expect(navRef.getCurrentRoute()?.params).toEqual({ initialTab: 'friends' });
     });
   });
 

@@ -2,7 +2,7 @@
 
 What the app does, grouped by area, with where each feature lives and which spec owns it. This is a map, not a spec. The specs in `.kiro/specs/` are the source of truth for exact behavior.
 
-**Snapshot:** commit `9807a3f` base + ParkHQ product rename (2026-11-24). 51 specs, 80 API migrations.
+**Snapshot:** commit `8011d9f` (2026-11-29). 52 specs, 81 API migrations.
 
 **Keeping it current:** update this file in the same change that ships, removes or re-statuses a feature (rule in `.kiro/steering/tech-conventions.md`, "Keep `docs/features.md` current"). Bump the snapshot line when you do.
 
@@ -24,7 +24,7 @@ Defined in `apps/mobile/src/navigation/`.
 
 - **Bottom tabs:** Home, Explore, a center action button (`MagicFab`), Trips, Collection (labelled "You").
 - **You & Crew** is reached from the unified header pill on both Home and You, not from the tab bar or a Collection segment. It holds identity, friends, and sharing, with a top-right header gear button opening **Settings** (`SettingsScreen`, holding preferences, account security, App Tour replay & starter checklist restore, feedback, blocked users, legal links/disclaimer, account deletion, log out, and `__DEV__`-only onboarding preview triggers).
-- **Root-stack screens above the tabs:** Onboarding Flow (`OnboardingFlow` — first-run wizard & read-only Quick Guide replay), Experience Detail, Menu, Share Composer, Food List and Experience List detail and discovery, Notification Center, Pin Showcase, Hidden Mickeys (list, detail, submit, my submissions).
+- **Root-stack screens above the tabs:** Onboarding Flow (`OnboardingFlow` — first-run wizard & read-only Quick Guide replay), Experience Detail, Menu, Share Composer, Food List and Experience List detail and discovery, Notification Center, Pin Showcase, Hidden Mickeys (list, detail, submit, my submissions), Leaderboards (`LeaderboardsScreen` — Friends All-Time rankings + Community Experiences & Dishes).
 - **Auth stack:** Login, Register, Forgot Password, Reset Password.
 
 ---
@@ -92,6 +92,7 @@ All screens are in `TripsStack` and `screens/trips/`. A trip is shared by a grou
 | Notification Center | Shipped | One place for friend requests, invites, shares and other items needing attention. Bell in the Home header. | `NotificationCenterScreen`, `services/notifications/` | `notification-center` |
 | Push notifications | Shipped | Push delivery with per-type preferences. | `services/push/` | `notification-center`, `trip-booking-timeline` |
 | Photos | Partial | Food photos on dish logs. Photos are resized on the phone, uploaded straight to object storage with presigned URLs, then screened. Open: vision evaluation, real-device checks, storage provisioning (launch gates). | `services/photos/`, admin `/admin/photos` | `photo-uploads` |
+| Leaderboards | Shipped | Unified Friends All-Time rankings (Coverage, Pins, Visits, Food, Mickeys + anonymous global standing pill) and Community boards (filterable Top Experiences & Top Dishes with Redis cache). | `LeaderboardsScreen`, `services/leaderboards/`, `GET /leaderboards/*` | `leaderboards` |
 
 ## 5. Collection and gamification
 
@@ -104,7 +105,7 @@ All screens are in `TripsStack` and `screens/trips/`. A trip is shared by a grou
 
 ## 6. Home and onboarding
 
-`HomeScreen` shows `HomeSearchBar` (Popular Tools, 0-trip tool bridge & alias catalog search), the cold-start `StartHereCard` checklist for new accounts, an upcoming-trip/active-vacation hero, a compact 4-park **Live Park Pulse** strip, favorites (with an Explore empty-state prompt), and the community leaderboard. Spec: `navigation-redesign` (decluttered by `first-run-onboarding`). Partial: the subtitle still evolves alongside park-hours/weather refinements (task 16).
+`HomeScreen` shows `HomeSearchBar` (Popular Tools, 0-trip tool bridge & alias catalog search), the cold-start `StartHereCard` checklist for new accounts, an upcoming-trip/active-vacation hero, a compact 4-park **Live Park Pulse** strip, favorites (with an Explore empty-state prompt), and the community leaderboard (whose `"See All"` opens `Leaderboards`). Spec: `navigation-redesign` (decluttered by `first-run-onboarding`, Home `"See All"` updated by `leaderboards`). Partial: the subtitle still evolves alongside park-hours/weather refinements (task 16).
 
 | Feature | Status | What it does | Where | Spec |
 |---|---|---|---|---|

@@ -5,7 +5,12 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { NavigatorScreenParams } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
-import type { AttentionItemRef, ExperienceCategory, MickeyZone, Park } from '@dwt/shared';
+import type {
+  AttentionItemRef,
+  ExperienceCategory,
+  MickeyZone,
+  Park,
+} from '@dwt/shared';
 
 import { setOnUnauthorizedCallback } from '../api/client';
 import { useSessionStore } from '../state/sessionStore';
@@ -30,6 +35,9 @@ import HiddenMickeysScreen from '../screens/mickeys/HiddenMickeysScreen';
 import HiddenMickeyDetailScreen from '../screens/mickeys/HiddenMickeyDetailScreen';
 import SubmitMickeyScreen from '../screens/mickeys/SubmitMickeyScreen';
 import MySubmissionsScreen from '../screens/mickeys/MySubmissionsScreen';
+import LeaderboardsScreen, {
+  type LeaderboardsRouteParams,
+} from '../screens/leaderboards/LeaderboardsScreen';
 import OnboardingFlowScreen from '../screens/onboarding/OnboardingFlowScreen';
 import OnboardingGate from '../screens/onboarding/OnboardingGate';
 import AccountRestoredNotice from '../components/AccountRestoredNotice';
@@ -114,6 +122,7 @@ export type RootStackParamList = {
   HiddenMickeyDetail: { mickeyId: string };
   SubmitMickey?: { experienceId?: string };
   MySubmissions: undefined;
+  Leaderboards?: LeaderboardsRouteParams;
   OnboardingFlow: { mode: 'firstRun' | 'replay' | 'preview' };
 };
 
@@ -378,6 +387,11 @@ function RootStackNavigator(): JSX.Element {
       <RootStack.Screen
         name="MySubmissions"
         component={MySubmissionsScreen}
+        options={{ headerShown: false }}
+      />
+      <RootStack.Screen
+        name="Leaderboards"
+        component={LeaderboardsScreen}
         options={{ headerShown: false }}
       />
       <RootStack.Screen

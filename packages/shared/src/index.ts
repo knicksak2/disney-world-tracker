@@ -1232,6 +1232,50 @@ export type {
   QuickCompletionsInput,
 } from './schemas/index.js';
 
+// Leaderboards (.kiro/specs/leaderboards)
+export {
+  FRIENDS_LEADERBOARD_METRICS,
+  LEADERBOARD_SCOPES,
+  COMMUNITY_LEADERBOARD_KINDS,
+  COMMUNITY_LEADERBOARD_DEFAULT_LIMIT,
+  COMMUNITY_LEADERBOARD_MAX_LIMIT,
+  COMMUNITY_LEADERBOARD_MIN_RATINGS,
+  COMMUNITY_DISH_MIN_RATERS,
+} from './constants/leaderboards.js';
+export type {
+  FriendsLeaderboardMetric,
+  LeaderboardScope,
+  CommunityLeaderboardKind,
+  CommunityExperienceCategoryFilter,
+  FriendsLeaderboardEntryDTO,
+  FriendsLeaderboardResponseDTO,
+  CommunityExperienceEntryDTO,
+  CommunityExperiencesResponseDTO,
+  CommunityDishEntryDTO,
+  CommunityDishesResponseDTO,
+} from './dto/index.js';
+export {
+  friendsLeaderboardMetricSchema,
+  leaderboardScopeSchema,
+  communityLeaderboardKindSchema,
+  communityExperienceCategoryFilterSchema,
+  friendsLeaderboardQuerySchema,
+  communityExperiencesQuerySchema,
+  communityDishesQuerySchema,
+  pinTierCountsSchema,
+  friendsLeaderboardEntrySchema,
+  friendsLeaderboardResponseSchema,
+  communityExperienceEntrySchema,
+  communityExperiencesResponseSchema,
+  communityDishEntrySchema,
+  communityDishesResponseSchema,
+} from './schemas/index.js';
+export type {
+  FriendsLeaderboardQuery,
+  CommunityExperiencesQuery,
+  CommunityDishesQuery,
+} from './schemas/index.js';
+
 
 
 

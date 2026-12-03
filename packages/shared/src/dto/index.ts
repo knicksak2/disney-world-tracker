@@ -254,4 +254,17 @@ export type {
   QuickCompletionsResponseDTO,
 } from './Onboarding.js';
 
+export type {
+  FriendsLeaderboardMetric,
+  LeaderboardScope,
+  CommunityLeaderboardKind,
+  CommunityExperienceCategoryFilter,
+  FriendsLeaderboardEntryDTO,
+  FriendsLeaderboardResponseDTO,
+  CommunityExperienceEntryDTO,
+  CommunityExperiencesResponseDTO,
+  CommunityDishEntryDTO,
+  CommunityDishesResponseDTO,
+} from './Leaderboards.js';
+
 

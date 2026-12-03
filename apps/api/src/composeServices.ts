@@ -83,6 +83,8 @@ import {
 
 import { createAggregateRepo } from './services/aggregate/repo.js';
 import { createLeaderboard } from './services/aggregate/leaderboard.js';
+import { createLeaderboardsRepo } from './services/leaderboards/repo.js';
+import { createLeaderboardsService } from './services/leaderboards/service.js';
 import { createFriendFoodRatingsRepo } from './services/friendFoodRatings/repo.js';
 
 import { createLiveCache } from './services/live/cache.js';
@@ -594,6 +596,36 @@ export async function buildApp(
   const leaderboardService = createLeaderboard({
     pool,
     redis: redis as never,
+  });
+  const leaderboardsLogger = createLogger();
+  const leaderboardsRepo = createLeaderboardsRepo(pool);
+  const leaderboardsService = createLeaderboardsService({
+    repo: leaderboardsRepo,
+    redis: redis as never,
+    logger: (event) => {
+      if (event.kind === 'leaderboards_cache_write_failure') {
+        leaderboardsLogger.warn(
+          { err: event.error, key: event.key },
+          'Leaderboards cache write failed',
+        );
+        return;
+      }
+      const logMethod =
+        event.code === 'leaderboards_timeout' ? 'warn' : 'error';
+      leaderboardsLogger[logMethod](
+        {
+          err: event.error,
+          code: event.code,
+          viewerId: event.viewerId,
+          metric: event.metric,
+          scope: event.scope,
+        },
+        'Friends leaderboard query failed',
+      );
+    },
+    ...(config.leaderboards?.statementTimeoutMs !== undefined
+      ? { statementTimeoutMs: config.leaderboards.statementTimeoutMs }
+      : {}),
   });
 
   // --- Live_Service wiring (ThemeParks.wiki source) ------------------
@@ -1298,6 +1330,10 @@ export async function buildApp(
     },
     aggregate: { repo: aggregateRepo },
     leaderboard: { service: leaderboardService },
+    leaderboards: {
+      service: leaderboardsService,
+      requireSession: sessionMiddleware,
+    },
     tracking: {
       // Marking a completion can unlock Pins (R21.1 — this write path
       // previously never called the award hook).

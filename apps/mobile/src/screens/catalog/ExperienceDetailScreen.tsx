@@ -41,6 +41,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { RouteProp } from '@react-navigation/native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -364,6 +365,8 @@ const KNOWN_RECREATION_EXPERIENCES: Record<string, ExperienceDetailDTO> = {
 export default function ExperienceDetailScreen(): JSX.Element {
   const styles = useStyles();
   const t = useAppTheme();
+  const insets = React.useContext(SafeAreaInsetsContext);
+  const bottomInset = insets?.bottom ?? 0;
   const route = useRoute<ExperienceDetailRouteProp>();
   const navigation = useNavigation<ExperienceDetailNavigationProp>();
   const { experienceId } = route.params;
@@ -890,7 +893,11 @@ export default function ExperienceDetailScreen(): JSX.Element {
       />
 
       <ScrollView
-        contentContainerStyle={[styles.container, styles.scrollContainerPadding]}
+        contentContainerStyle={[
+          styles.container,
+          styles.scrollContainerPadding,
+          bottomInset > 0 && { paddingBottom: SCROLL_BOTTOM_PADDING + bottomInset },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         testID="experience-detail"
@@ -1328,6 +1335,8 @@ function LiveUnavailableIndicator(): JSX.Element {
 // Styles
 // ---------------------------------------------------------------------------
 
+const SCROLL_BOTTOM_PADDING = 110;
+
 const useStyles = makeStyles((t) => ({
   container: {
     paddingHorizontal: 14,
@@ -1335,7 +1344,7 @@ const useStyles = makeStyles((t) => ({
     gap: 12,
   },
   scrollContainerPadding: {
-    paddingBottom: 110,
+    paddingBottom: SCROLL_BOTTOM_PADDING,
   },
   centered: {
     flex: 1,

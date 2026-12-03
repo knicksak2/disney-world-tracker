@@ -519,4 +519,21 @@ describe('StatsScreen Overview_Hub — dark mode', () => {
     expect(iconIn('hero-activity-pillar', 'calendar')?.props.color).toBe('#2f80ed');
     expect(iconIn('stats-highlight-coverage', 'map')?.props.color).toBe('#5b2a86');
   });
+
+  test('renders Leaderboards entry card and navigates to Leaderboards on press', async () => {
+    const stats = makeStatsResponse({ activity: makeDefaultActivity() });
+    renderScreen(stats);
+    await screen.findByTestId('stats-screen');
+
+    const leaderboardsCard = screen.getByTestId('stats-leaderboards-card');
+    expect(leaderboardsCard.props.accessibilityRole).toBe('button');
+    expect(leaderboardsCard.props.accessibilityLabel).toBe(
+      'Leaderboards. Crew and community rankings. Opens leaderboards.',
+    );
+
+    fireEvent.press(leaderboardsCard);
+    expect(mockNavigate).toHaveBeenCalledWith('Leaderboards', {
+      initialTab: 'friends',
+    });
+  });
 });

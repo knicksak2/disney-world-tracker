@@ -99,6 +99,10 @@ const CATALOG: ReadonlyMap<string, PinDTO> = new Map(PINS.map((p) => [p.id, p]))
 const PIN_CANVAS_SIZE = 38;
 const CANVAS_MARGIN = 10;
 
+// Vertical hitSlop expands each segmented tab's forgiving touch zone into the
+// outer track padding without overlapping adjacent sibling tabs horizontally.
+const SEG_TAB_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 0 } as const;
+
 // navigation-redesign Requirement 6 amendment 8c — cap on rows rendered per
 // list-type card before a "View all (N)" row appears. Client-side rendering
 // decision only; the server always returns the full `listOwned` array.
@@ -381,7 +385,12 @@ export default function CollectionScreen(): JSX.Element {
           longer sharing a home with unrelated food content) */}
       <View style={styles.segmentedControl} testID="vault-segmented-control">
         <Pressable
-          style={[styles.segBtn, activeTab === 'pins' && styles.segBtnActive]}
+          style={({ pressed }) => [
+            styles.segBtn,
+            activeTab === 'pins' && styles.segBtnActive,
+            pressed && styles.segBtnPressed,
+          ]}
+          hitSlop={SEG_TAB_HIT_SLOP}
           onPress={() => setActiveTab('pins')}
           accessibilityRole="tab"
           accessibilityState={{ selected: activeTab === 'pins' }}
@@ -395,14 +404,19 @@ export default function CollectionScreen(): JSX.Element {
             📌 Pins
           </Text>
           {claimableCount > 0 ? (
-            <View style={styles.segBadge} testID="vault-seg-badge-pins">
+            <View style={styles.segBadge} pointerEvents="none" testID="vault-seg-badge-pins">
               <Text style={styles.segBadgeText}>{claimableCount}</Text>
             </View>
           ) : null}
         </Pressable>
 
         <Pressable
-          style={[styles.segBtn, activeTab === 'food' && styles.segBtnActive]}
+          style={({ pressed }) => [
+            styles.segBtn,
+            activeTab === 'food' && styles.segBtnActive,
+            pressed && styles.segBtnPressed,
+          ]}
+          hitSlop={SEG_TAB_HIT_SLOP}
           onPress={() => setActiveTab('food')}
           accessibilityRole="tab"
           accessibilityState={{ selected: activeTab === 'food' }}
@@ -418,7 +432,12 @@ export default function CollectionScreen(): JSX.Element {
         </Pressable>
 
         <Pressable
-          style={[styles.segBtn, activeTab === 'lists' && styles.segBtnActive]}
+          style={({ pressed }) => [
+            styles.segBtn,
+            activeTab === 'lists' && styles.segBtnActive,
+            pressed && styles.segBtnPressed,
+          ]}
+          hitSlop={SEG_TAB_HIT_SLOP}
           onPress={() => setActiveTab('lists')}
           accessibilityRole="tab"
           accessibilityState={{ selected: activeTab === 'lists' }}
@@ -434,7 +453,12 @@ export default function CollectionScreen(): JSX.Element {
         </Pressable>
 
         <Pressable
-          style={[styles.segBtn, activeTab === 'stats' && styles.segBtnActive]}
+          style={({ pressed }) => [
+            styles.segBtn,
+            activeTab === 'stats' && styles.segBtnActive,
+            pressed && styles.segBtnPressed,
+          ]}
+          hitSlop={SEG_TAB_HIT_SLOP}
           onPress={() => setActiveTab('stats')}
           accessibilityRole="tab"
           accessibilityState={{ selected: activeTab === 'stats' }}
@@ -1318,6 +1342,26 @@ export default function CollectionScreen(): JSX.Element {
               <Ionicons name="stats-chart-outline" size={18} color={t.color.textOnPrimary} />
               <Text style={styles.primaryActionButtonText}>View Full Stats & Insights</Text>
             </Pressable>
+
+            {/* Quick Shortcut to Leaderboards from Park Stats */}
+            <Pressable
+              style={({ pressed }) => [
+                styles.secondaryStatsButton,
+                pressed && styles.primaryActionPressed,
+              ]}
+              onPress={() =>
+                (navigation as any).navigate('Leaderboards', {
+                  initialTab: 'friends',
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Open Leaderboards"
+              testID="collection-stats-leaderboards-button"
+            >
+              <Ionicons name="trophy-outline" size={18} color={t.color.accentDark} />
+              <Text style={styles.secondaryStatsButtonText}>View Leaderboards</Text>
+              <Ionicons name="chevron-forward" size={16} color={t.color.textSecondary} />
+            </Pressable>
           </View>
         )}
 
@@ -1522,10 +1566,11 @@ const useStyles = makeStyles((t) => ({
   },
   segBtn: {
     flex: 1,
+    minHeight: 44,
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 7,
+    paddingVertical: 10,
     paddingHorizontal: 4,
     borderRadius: t.radius.pill,
   },
@@ -1537,12 +1582,15 @@ const useStyles = makeStyles((t) => ({
     shadowRadius: 2,
     elevation: 2,
   },
+  segBtnPressed: {
+    opacity: 0.7,
+  },
   segBtnText: {
     ...t.typography.meta,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: COLLECTION[t.scheme].segText,
-    letterSpacing: -0.2,
+    letterSpacing: -0.1,
     textAlign: 'center',
   },
   segBtnTextActive: {
@@ -1551,7 +1599,7 @@ const useStyles = makeStyles((t) => ({
   },
   segBadge: {
     position: 'absolute',
-    top: 1,
+    top: 3,
     right: 4,
     backgroundColor: COLLECTION[t.scheme].segBadgeBg,
     borderRadius: 8,
@@ -2143,6 +2191,25 @@ const useStyles = makeStyles((t) => ({
     ...t.typography.button,
     color: t.color.textOnPrimary,
     fontSize: 13,
+  },
+  secondaryStatsButton: {
+    backgroundColor: t.color.surface,
+    borderWidth: 1,
+    borderColor: t.color.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: t.spacing.md,
+    borderRadius: t.radius.md,
+    gap: 8,
+  },
+  secondaryStatsButtonText: {
+    ...t.typography.button,
+    color: t.color.textPrimary,
+    fontSize: 13,
+    flex: 1,
+    textAlign: 'center',
   },
 
   // Stats Sub-View Styles

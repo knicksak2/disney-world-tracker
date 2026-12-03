@@ -1,0 +1,1961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const savedScheme = localStorage.getItem('parkhq-lb-color-scheme');
+      if (savedScheme === 'light' || savedScheme === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      } else {
+        document.querySelector('meta[name="color-scheme"]').content = 'light dark';
+      }
+    } catch {}
+  </script>
+  <title>ParkHQ — Leaderboards Redesign Mockup</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      &:has(> head > meta[name="color-scheme"][content="dark"]) {
+        color-scheme: dark;
+      }
+      &:has(> head > meta[name="color-scheme"][content="light"]) {
+        color-scheme: light;
+      }
+
+      /* Brand & ParkHQ tokens via light-dark() */
+      --primary: light-dark(#5b2a86, #7e57c2);
+      --primary-dark: light-dark(#3d1c5c, #2a1450);
+      --primary-light: light-dark(#7e57c2, #b28dff);
+      --primary-fg: light-dark(#5b2a86, #c4a3ff);
+      --accent: #f6c343;
+      --accent-dark: #d4a017;
+      --accent-tint: light-dark(rgba(212, 160, 23, 0.14), rgba(246, 195, 67, 0.15));
+      --accent-border: light-dark(rgba(212, 160, 23, 0.38), rgba(246, 195, 67, 0.42));
+      --accent-fg: light-dark(#8a5a00, #ffd86b);
+
+      --bg: light-dark(#f5f2fb, #120a1f);
+      --surface: light-dark(#ffffff, #1e1430);
+      --surface-alt: light-dark(#efe9f7, #2a1d42);
+      --surface-hover: light-dark(#e9e0f5, #32234f);
+
+      --text-primary: light-dark(#1f1235, #f3eefc);
+      --text-secondary: light-dark(#6b6480, #b3a8c9);
+      --text-on-primary: #ffffff;
+      --text-on-accent: #3d1c5c;
+
+      --border: light-dark(#e2d9f0, #33264d);
+      --border-strong: light-dark(#cdbce6, #4a3a6b);
+
+      --header-1: light-dark(#7e57c2, #5b2a86);
+      --header-2: light-dark(#5b2a86, #3b1d6e);
+      --header-3: light-dark(#3d1c5c, #1a0d33);
+
+      --stage-bg: light-dark(
+        radial-gradient(circle at 50% 0%, #ede4fb 0%, #e1d5f6 45%, #d6c8ef 100%),
+        radial-gradient(circle at 50% 0%, #2a134b 0%, #140826 55%, #090312 100%)
+      );
+
+      /* Park accents */
+      --park-mk: light-dark(#7e57c2, #b28dff);
+      --park-epcot: light-dark(#2f80ed, #5aa2ff);
+      --park-dhs: light-dark(#e8505b, #ff7a83);
+      --park-ak: light-dark(#3fa34d, #5cc46a);
+      --park-tl: light-dark(#17a2b8, #3cc9de);
+      --park-bb: light-dark(#4dabf7, #7cc4ff);
+      --park-resorts: light-dark(#f6a609, #ffb732);
+
+      /* Medals */
+      --gold-fill: light-dark(linear-gradient(145deg, #fff8e1 0%, #ffefc2 100%), linear-gradient(145deg, #3c2e16 0%, #261c10 100%));
+      --gold-border: light-dark(#e0ab24, rgba(246, 195, 67, 0.55));
+      --silver-tint: light-dark(#64748b, #cbd5e1);
+      --silver-bg: light-dark(linear-gradient(160deg, #f8fafc 0%, #eef2f7 100%), linear-gradient(160deg, #272b3c 0%, #1a1d2b 100%));
+      --silver-border: light-dark(#cbd5e1, rgba(203, 213, 225, 0.32));
+      --bronze-tint: light-dark(#b45309, #e59a5c);
+      --bronze-bg: light-dark(linear-gradient(160deg, #fff7ed 0%, #fef0e1 100%), linear-gradient(160deg, #31211c 0%, #211615 100%));
+      --bronze-border: light-dark(#f0b98c, rgba(229, 154, 92, 0.34));
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--stage-bg);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 36px;
+      gap: 16px;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    /* ------------------------------------------------------------
+       Desktop / Preview Control Deck (above phone frame)
+    ------------------------------------------------------------ */
+    .preview-deck {
+      width: 100%;
+      max-width: 920px;
+      background: light-dark(rgba(255, 255, 255, 0.85), rgba(30, 20, 48, 0.84));
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 12px 32px rgba(10, 4, 24, 0.22);
+    }
+
+    .deck-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .deck-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .deck-badge {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--text-on-accent);
+    }
+
+    .deck-title h1 {
+      margin: 0;
+      font-family: 'Outfit', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .scheme-group {
+      display: inline-flex;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .scheme-btn {
+      border: 0;
+      background: transparent;
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .scheme-btn[aria-pressed="true"] {
+      background: var(--primary);
+      color: var(--text-on-primary);
+    }
+
+    .ab-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .ab-control {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px 4px 3px 9px;
+    }
+
+    .ab-control span {
+      font-weight: 600;
+    }
+
+    .ab-pills {
+      display: inline-flex;
+      gap: 2px;
+    }
+
+    .ab-btn {
+      border: 0;
+      background: transparent;
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .ab-btn[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--primary-fg);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+    }
+
+    /* ------------------------------------------------------------
+       Stage Layout: Phone Frame + Side Rationale Notes
+    ------------------------------------------------------------ */
+    .stage {
+      width: 100%;
+      max-width: 920px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 28px;
+      flex-wrap: wrap;
+    }
+
+    .phone-frame {
+      width: 390px;
+      height: 820px;
+      border-radius: 44px;
+      padding: 10px;
+      background: linear-gradient(155deg, #4b386d 0%, #1d1230 50%, #30204d 100%);
+      box-shadow:
+        0 28px 64px rgba(8, 3, 18, 0.45),
+        inset 0 0 0 1.5px rgba(255, 255, 255, 0.14);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 36px;
+      overflow: hidden;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* ------------------------------------------------------------
+       Header + Integrated Flush Tabs
+    ------------------------------------------------------------ */
+    .app-header {
+      background: linear-gradient(160deg, var(--header-1) 0%, var(--header-2) 55%, var(--header-3) 100%);
+      color: var(--text-on-primary);
+      padding: 14px 16px 0;
+      position: relative;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .sparkle-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.45;
+      background-image:
+        radial-gradient(circle at 86% 24%, rgba(255, 255, 255, 0.9) 0 1.5px, transparent 2px),
+        radial-gradient(circle at 92% 44%, rgba(246, 195, 67, 0.9) 0 1.5px, transparent 2px),
+        radial-gradient(circle at 77% 16%, rgba(255, 255, 255, 0.7) 0 1px, transparent 1.5px),
+        radial-gradient(circle at 68% 36%, rgba(255, 255, 255, 0.6) 0 1px, transparent 1.5px);
+    }
+
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      opacity: 0.88;
+      margin-bottom: 10px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .header-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .back-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 17px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .header-titles {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .header-title-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .header-title-row h2 {
+      margin: 0;
+      font-family: 'Outfit', sans-serif;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+
+    .header-subtitle {
+      margin: 1px 0 0;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.78);
+    }
+
+    .header-tabs {
+      display: flex;
+      margin: 0 -16px;
+      padding: 0 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(14, 6, 28, 0.22);
+      position: relative;
+      z-index: 1;
+    }
+
+    .header-tab {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.68);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 10px 6px 9px;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: color 140ms ease;
+    }
+
+    .header-tab[aria-selected="true"] {
+      color: #ffffff;
+    }
+
+    .header-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 0;
+      height: 3px;
+      border-radius: 3px 3px 0 0;
+      background: var(--accent);
+      box-shadow: 0 -2px 10px rgba(246, 195, 67, 0.55);
+    }
+
+    /* ------------------------------------------------------------
+       Scrollable Screen Body
+    ------------------------------------------------------------ */
+    .screen-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: none;
+    }
+
+    .screen-body::-webkit-scrollbar {
+      display: none;
+    }
+
+    .screen-body.with-dock {
+      padding-bottom: 92px;
+    }
+
+    /* 2-Tab mode optional inline switch */
+    .inline-board-toggle {
+      display: flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .inline-board-btn {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .inline-board-btn[aria-pressed="true"] {
+      background: var(--surface-alt);
+      color: var(--primary-fg);
+    }
+
+    /* ------------------------------------------------------------
+       Friends 5-Icon Game Switcher (fits 100% width, no scroll)
+    ------------------------------------------------------------ */
+    .metric-dock {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 6px;
+      box-shadow: 0 4px 14px rgba(20, 8, 42, 0.06);
+    }
+
+    .metric-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 11px;
+      padding: 8px 2px 7px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      color: var(--text-secondary);
+      transition: all 140ms ease;
+    }
+
+    .metric-btn:hover {
+      background: var(--surface-alt);
+    }
+
+    .metric-btn[aria-pressed="true"] {
+      background: var(--surface-alt);
+      border-color: var(--primary-fg);
+      color: var(--primary-fg);
+      box-shadow: inset 0 -2px 0 var(--accent);
+    }
+
+    .metric-btn svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .metric-btn span {
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    /* ------------------------------------------------------------
+       Single Compact Filter + Standing Row
+    ------------------------------------------------------------ */
+    .utility-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 36px;
+    }
+
+    .filter-triggers {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .dropdown-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+
+    .dropdown-trigger:hover {
+      background: var(--surface-alt);
+    }
+
+    .dropdown-trigger.is-filtered {
+      border-color: var(--primary-fg);
+      background: var(--surface-alt);
+      color: var(--primary-fg);
+    }
+
+    .park-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 99px;
+      flex-shrink: 0;
+    }
+
+    .reset-chip {
+      border: 1px dashed var(--border-strong);
+      background: transparent;
+      border-radius: 999px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .standing-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 11px;
+      background: var(--accent-tint);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-fg);
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      margin-left: auto;
+    }
+
+    .metric-hint {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    /* ------------------------------------------------------------
+       Stepped Podium Stage
+    ------------------------------------------------------------ */
+    .podium-stage {
+      display: grid;
+      grid-template-columns: 1fr 1.14fr 1fr;
+      align-items: flex-end;
+      gap: 8px;
+      padding-top: 8px;
+    }
+
+    .podium-card {
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 11px 6px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      position: relative;
+      transition: transform 140ms ease, box-shadow 140ms ease;
+    }
+
+    button.podium-card {
+      cursor: pointer;
+    }
+
+    button.podium-card:hover {
+      transform: translateY(-2px);
+    }
+
+    .podium-card.rank-1 {
+      background: var(--gold-fill);
+      border-color: var(--gold-border);
+      padding: 15px 8px 14px;
+      box-shadow: 0 10px 26px rgba(246, 195, 67, 0.16);
+    }
+
+    .podium-card.rank-2 {
+      background: var(--silver-bg);
+      border-color: var(--silver-border);
+    }
+
+    .podium-card.rank-3 {
+      background: var(--bronze-bg);
+      border-color: var(--bronze-border);
+    }
+
+    .podium-medal {
+      font-size: 11.5px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 7px;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .rank-1 .podium-medal {
+      background: rgba(246, 195, 67, 0.22);
+      color: var(--accent-fg);
+    }
+
+    .rank-2 .podium-medal {
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--silver-tint);
+    }
+
+    .rank-3 .podium-medal {
+      background: rgba(217, 119, 6, 0.14);
+      color: var(--bronze-tint);
+    }
+
+    .avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Outfit', sans-serif;
+      font-weight: 800;
+      font-size: 17px;
+      color: #ffffff;
+      flex-shrink: 0;
+      position: relative;
+    }
+
+    .rank-1 .avatar {
+      width: 56px;
+      height: 56px;
+      font-size: 21px;
+      box-shadow: 0 0 0 3px var(--accent), 0 6px 16px rgba(246, 195, 67, 0.28);
+    }
+
+    .rank-2 .avatar {
+      box-shadow: 0 0 0 2px var(--silver-tint);
+    }
+
+    .rank-3 .avatar {
+      box-shadow: 0 0 0 2px var(--bronze-tint);
+    }
+
+    .podium-name {
+      margin-top: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .you-tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .podium-primary {
+      margin-top: 4px;
+      font-family: 'Outfit', sans-serif;
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--text-primary);
+      line-height: 1.1;
+    }
+
+    .rank-1 .podium-primary {
+      font-size: 20px;
+    }
+
+    .podium-secondary {
+      margin-top: 2px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    .podium-compare {
+      margin-top: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--primary-fg);
+      opacity: 0.85;
+    }
+
+    /* ------------------------------------------------------------
+       Section Header + Clean Crew List Rows
+    ------------------------------------------------------------ */
+    .section-divider {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      padding: 2px 4px 0;
+    }
+
+    .row-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .friend-row {
+      width: 100%;
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+
+    button.friend-row:hover {
+      background: var(--surface-alt);
+      border-color: var(--border-strong);
+    }
+
+    .friend-row.is-viewer {
+      border-color: var(--primary-fg);
+      background: light-dark(#f2ebfc, #281b44);
+    }
+
+    .rank-circle {
+      width: 28px;
+      height: 28px;
+      border-radius: 14px;
+      background: var(--surface-alt);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .friend-row.is-viewer .rank-circle {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .row-avatar {
+      width: 38px;
+      height: 38px;
+      font-size: 15px;
+    }
+
+    .row-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .row-name-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .row-name {
+      font-size: 14px;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .row-sub {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .row-score {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: 'Outfit', sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    .chevron {
+      color: var(--text-secondary);
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    /* ------------------------------------------------------------
+       Community Hall-of-Fame Cards (#1 Hero Spotlight + Park Stripes)
+    ------------------------------------------------------------ */
+    .community-card {
+      width: 100%;
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--card-park-color, var(--primary-fg));
+      border-radius: 16px;
+      padding: 12px 13px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      transition: transform 140ms ease, background 140ms ease;
+    }
+
+    .community-card:hover {
+      background: var(--surface-alt);
+      transform: translateY(-1px);
+    }
+
+    .community-card.is-hero-first {
+      display: block;
+      background: var(--gold-fill);
+      border-color: var(--gold-border);
+      border-left: 4px solid var(--accent-dark);
+      padding: 14px 14px 13px;
+      box-shadow: 0 10px 24px rgba(246, 195, 67, 0.14);
+    }
+
+    .hero-top-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 7px;
+    }
+
+    .hero-crown-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(246, 195, 67, 0.24);
+      color: var(--accent-fg);
+    }
+
+    .hero-park-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--card-park-color, var(--primary-fg));
+    }
+
+    .hero-body {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-family: 'Outfit', sans-serif;
+      font-size: 17px;
+      font-weight: 800;
+      line-height: 1.2;
+      color: var(--text-primary);
+    }
+
+    .hero-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .medal-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 15px;
+      font-size: 12.5px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: var(--surface-alt);
+      color: var(--text-secondary);
+    }
+
+    .medal-badge.m-1 {
+      background: rgba(246, 195, 67, 0.24);
+      color: var(--accent-fg);
+      border: 1px solid var(--gold-border);
+    }
+
+    .medal-badge.m-2 {
+      background: rgba(148, 163, 184, 0.18);
+      color: var(--silver-tint);
+      border: 1px solid var(--silver-border);
+    }
+
+    .medal-badge.m-3 {
+      background: rgba(217, 119, 6, 0.16);
+      color: var(--bronze-tint);
+      border: 1px solid var(--bronze-border);
+    }
+
+    .community-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .community-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    .community-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .cat-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-weight: 700;
+      color: var(--card-park-color, var(--primary-fg));
+    }
+
+    .rating-col {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .rating-score {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: 'Outfit', sans-serif;
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+
+    .is-hero-first .rating-score {
+      font-size: 21px;
+    }
+
+    .rating-star {
+      color: #f59e0b;
+    }
+
+    .rating-count {
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-top: 1px;
+    }
+
+    /* ------------------------------------------------------------
+       Pinned Safe-Area "Your Rank" Dock + Home Indicator
+    ------------------------------------------------------------ */
+    .your-rank-dock {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: light-dark(rgba(255, 255, 255, 0.96), rgba(30, 20, 48, 0.97));
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--primary-fg);
+      padding: 10px 14px 24px; /* includes simulated iPhone safe-area bottom inset */
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 -8px 24px rgba(10, 4, 24, 0.25);
+      z-index: 4;
+    }
+
+    .your-rank-dock[hidden] {
+      display: none;
+    }
+
+    .home-indicator {
+      position: absolute;
+      left: 50%;
+      bottom: 7px;
+      transform: translateX(-50%);
+      width: 120px;
+      height: 4px;
+      border-radius: 999px;
+      background: light-dark(rgba(31, 18, 53, 0.22), rgba(243, 238, 252, 0.26));
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    /* ------------------------------------------------------------
+       Empty State + Action Toast
+    ------------------------------------------------------------ */
+    .empty-state {
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 16px;
+      padding: 28px 18px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .empty-state h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .empty-state p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      max-width: 250px;
+    }
+
+    .toast {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 24px;
+      background: var(--primary-dark);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 8;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* ------------------------------------------------------------
+       Native <dialog closedby="any"> Filter Bottom Sheets
+    ------------------------------------------------------------ */
+    dialog.filter-sheet {
+      margin: auto auto 20px;
+      width: min(372px, calc(100vw - 24px));
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 0;
+      background: var(--surface);
+      color: var(--text-primary);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+
+    dialog.filter-sheet::backdrop {
+      background: rgba(10, 4, 22, 0.6);
+      backdrop-filter: blur(3px);
+    }
+
+    .sheet-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sheet-header h3 {
+      margin: 0;
+      font-family: 'Outfit', sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+    }
+
+    .sheet-close-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text-primary);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .sheet-options {
+      padding: 10px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 55vh;
+      overflow-y: auto;
+    }
+
+    .sheet-option {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      border-radius: 13px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    .sheet-option[aria-selected="true"] {
+      border-color: var(--primary-fg);
+      background: light-dark(#ece2fb, #322156);
+      color: var(--primary-fg);
+    }
+
+    .sheet-option-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    /* ------------------------------------------------------------
+       Side Summary Card (desktop companion notes)
+    ------------------------------------------------------------ */
+    .notes-panel {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .note-card {
+      background: light-dark(rgba(255, 255, 255, 0.88), rgba(30, 20, 48, 0.86));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 15px 16px;
+    }
+
+    .note-card h3 {
+      margin: 0 0 8px;
+      font-family: 'Outfit', sans-serif;
+      font-size: 15px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .note-card ul {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+    }
+
+    .note-card strong {
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <!-- Preview Controls & Live A/B Switches -->
+  <section class="preview-deck" aria-label="Mockup controls">
+    <div class="deck-top">
+      <div class="deck-title">
+        <span class="deck-badge">Mockup</span>
+        <h1>Leaderboards — Cleaner &amp; More Fun Redesign</h1>
+      </div>
+
+      <div class="scheme-group" role="group" aria-label="Color scheme">
+        <button type="button" class="scheme-btn" data-scheme="system" aria-pressed="true" id="btnSystemScheme">System</button>
+        <button type="button" class="scheme-btn" data-scheme="dark" aria-pressed="false">Dark</button>
+        <button type="button" class="scheme-btn" data-scheme="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+
+    <div class="ab-row">
+      <div class="ab-control">
+        <span>Top Tabs:</span>
+        <div class="ab-pills">
+          <button type="button" class="ab-btn" data-ab="tabMode" data-val="3tabs" aria-pressed="true">3 Tabs</button>
+          <button type="button" class="ab-btn" data-ab="tabMode" data-val="2tabs" aria-pressed="false">2 Tabs</button>
+        </div>
+      </div>
+
+      <div class="ab-control">
+        <span>Friends List:</span>
+        <div class="ab-pills">
+          <button type="button" class="ab-btn" data-ab="dedupe" data-val="yes" aria-pressed="true">Start at #4</button>
+          <button type="button" class="ab-btn" data-ab="dedupe" data-val="no" aria-pressed="false">Repeat #1–3</button>
+        </div>
+      </div>
+
+      <div class="ab-control">
+        <span>Community #1:</span>
+        <div class="ab-pills">
+          <button type="button" class="ab-btn" data-ab="hero" data-val="yes" aria-pressed="true">Hero Spotlight</button>
+          <button type="button" class="ab-btn" data-ab="hero" data-val="no" aria-pressed="false">Medals Only</button>
+        </div>
+      </div>
+
+      <div class="ab-control">
+        <span>Your Position:</span>
+        <div class="ab-pills">
+          <button type="button" class="ab-btn" data-ab="viewerRank" data-val="1" aria-pressed="true">You = #1</button>
+          <button type="button" class="ab-btn" data-ab="viewerRank" data-val="6" aria-pressed="false">You = #6 (Dock)</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Phone Preview + Design Rationale -->
+  <main class="stage">
+    <div class="phone-frame">
+      <div class="phone-screen">
+        <!-- Twilight Header + Flush Tabs -->
+        <header class="app-header">
+          <div class="sparkle-layer"></div>
+          <div class="status-bar">
+            <span>9:41</span>
+            <span>5G · 94%</span>
+          </div>
+          <div class="header-top">
+            <button type="button" class="back-btn" aria-label="Back" onclick="showToast('Navigates back')">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <div class="header-titles">
+              <div class="header-title-row">
+                <span aria-hidden="true">🏆</span>
+                <h2>Leaderboards</h2>
+              </div>
+              <p class="header-subtitle" id="headerSubtitle">All-time crew standings</p>
+            </div>
+          </div>
+
+          <nav class="header-tabs" role="tablist" id="headerTabs" aria-label="Leaderboard sections"></nav>
+        </header>
+
+        <!-- Dynamic Content Area -->
+        <div class="screen-body" id="screenBody"></div>
+
+        <!-- Pinned Safe-Area Bar (shown when viewer is below the fold / rank 6) -->
+        <div class="your-rank-dock" id="yourRankDock" hidden></div>
+        <div class="home-indicator" aria-hidden="true"></div>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <!-- Companion Notes explaining what changed vs current screenshots -->
+    <aside class="notes-panel">
+      <div class="note-card">
+        <h3>✨ What Changed</h3>
+        <ul>
+          <li><strong>No more pill soup:</strong> Stacked purple chip bars are replaced by one slim filter trigger row + native bottom sheet pickers (no horizontal clipping on <em>Mickeys</em> or <em>Hollywood Studios</em>).</li>
+          <li><strong>Flush top tabs:</strong> Integrating <em>Friends · Experiences · Dishes</em> into the header removes the nested double-bar stack on Community (toggle <em>2 Tabs</em> above to compare).</li>
+          <li><strong>5-icon Game Switcher:</strong> All five crew competitions (<em>Coverage, Pins, Visits, Food, Mickeys</em>) sit in one balanced grid.</li>
+          <li><strong>Hall-of-Fame hierarchy:</strong> Gold crown glow on <code>#1</code>, silver/bronze rings, park-tinted accent stripes (Magic Kingdom purple, EPCOT blue, DHS red, AK green, Resorts amber), and category icons inline—zero duplicate badge pills inside cards.</li>
+        </ul>
+      </div>
+
+      <div class="note-card">
+        <h3>🧪 Try Clicking Around</h3>
+        <ul>
+          <li>Switch between <strong>Friends</strong>, <strong>Experiences</strong>, and <strong>Dishes</strong>, or tap any of the 5 Friends icons.</li>
+          <li>Tap <strong>All WDW ▾</strong> or <strong>All types ▾</strong> to open the bottom sheet picker and filter live.</li>
+          <li>Flip <strong>Your Position → You = #6 (Dock)</strong> to preview the safe-area floating <em>Your rank</em> bar when you scroll off-podium.</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Native Bottom Sheet: Park Scope -->
+  <dialog class="filter-sheet" id="parkSheet" closedby="any" aria-labelledby="parkSheetTitle">
+    <form method="dialog">
+      <div class="sheet-header">
+        <h3 id="parkSheetTitle">Choose Park or Resort</h3>
+        <button type="submit" class="sheet-close-btn">Close</button>
+      </div>
+      <div class="sheet-options" id="parkSheetOptions"></div>
+    </form>
+  </dialog>
+
+  <!-- Native Bottom Sheet: Experience Category -->
+  <dialog class="filter-sheet" id="categorySheet" closedby="any" aria-labelledby="categorySheetTitle">
+    <form method="dialog">
+      <div class="sheet-header">
+        <h3 id="categorySheetTitle">Experience Type</h3>
+        <button type="submit" class="sheet-close-btn">Close</button>
+      </div>
+      <div class="sheet-options" id="categorySheetOptions"></div>
+    </form>
+  </dialog>
+
+  <script>
+    const SCOPES = [
+      { id: 'all', label: 'All WDW', color: '#c4a3ff' },
+      { id: 'Magic Kingdom', label: 'Magic Kingdom', color: 'var(--park-mk)' },
+      { id: 'EPCOT', label: 'EPCOT', color: 'var(--park-epcot)' },
+      { id: 'Hollywood Studios', label: 'Hollywood Studios', color: 'var(--park-dhs)' },
+      { id: 'Animal Kingdom', label: 'Animal Kingdom', color: 'var(--park-ak)' },
+      { id: 'Resorts', label: 'Disney Resorts', color: 'var(--park-resorts)' },
+    ];
+
+    const CATEGORIES = [
+      { id: 'all', label: 'All types', emoji: '✨' },
+      { id: 'Ride', label: 'Ride', emoji: '🚀' },
+      { id: 'Show', label: 'Show', emoji: '🎭' },
+      { id: 'Restaurant', label: 'Restaurant', emoji: '🍴' },
+      { id: 'Parade', label: 'Parade', emoji: '🌟' },
+      { id: 'Character_Meet', label: 'Character Meet', emoji: '😊' },
+      { id: 'Walkthrough', label: 'Walkthrough', emoji: '👣' },
+    ];
+
+    const METRICS = [
+      {
+        id: 'coverage',
+        label: 'Coverage',
+        hint: 'Completed experiences',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
+      },
+      {
+        id: 'pins',
+        label: 'Pins',
+        hint: 'All-time pins earned',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="6"/><path d="M8.5 14.5 7 22l5-3 5 3-1.5-7.5"/></svg>',
+      },
+      {
+        id: 'visits',
+        label: 'Visits',
+        hint: 'Park days & check-ins',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
+      },
+      {
+        id: 'food',
+        label: 'Food',
+        hint: 'Dishes tried & rated',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+      },
+      {
+        id: 'mickeys',
+        label: 'Mickeys',
+        hint: 'Official Hidden Mickeys',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="3.2"/><circle cx="17" cy="7" r="3.2"/><circle cx="12" cy="14.5" r="5.5"/></svg>',
+      },
+    ];
+
+    const CREW_BASE = {
+      coverage: [
+        { id: 'you', name: 'knicksak2', isViewer: true, glyph: '🚝', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', score: 12, pct: '1.3%', sub: '12 experiences' },
+        { id: 'maya', name: 'maya_m', glyph: '🍿', bg: 'linear-gradient(135deg,#06b6d4,#2563eb)', score: 9, pct: '1.0%', sub: '9 experiences' },
+        { id: 'sam', name: 'sam_wdw', glyph: '🏰', bg: 'linear-gradient(135deg,#8b5cf6,#4338ca)', score: 6, pct: '0.7%', sub: '6 experiences' },
+        { id: 'alex', name: 'alex_epcot', glyph: '🌐', bg: 'linear-gradient(135deg,#3b82f6,#1d4ed8)', score: 5, pct: '0.5%', sub: '5 experiences' },
+        { id: 'jordan', name: 'jordan_ak', glyph: '🌿', bg: 'linear-gradient(135deg,#10b981,#047857)', score: 4, pct: '0.4%', sub: '4 experiences' },
+        { id: 'tessa', name: 'tessa', glyph: '🎆', bg: 'linear-gradient(135deg,#f59e0b,#d97706)', score: 2, pct: '0.2%', sub: '2 experiences' },
+      ],
+      pins: [
+        { id: 'you', name: 'knicksak2', isViewer: true, glyph: '🚝', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', score: 24, pct: '24 pins', sub: '3 gold · 8 silver' },
+        { id: 'maya', name: 'maya_m', glyph: '🍿', bg: 'linear-gradient(135deg,#06b6d4,#2563eb)', score: 19, pct: '19 pins', sub: '2 gold · 7 silver' },
+        { id: 'alex', name: 'alex_epcot', glyph: '🌐', bg: 'linear-gradient(135deg,#3b82f6,#1d4ed8)', score: 15, pct: '15 pins', sub: '1 gold · 6 silver' },
+        { id: 'sam', name: 'sam_wdw', glyph: '🏰', bg: 'linear-gradient(135deg,#8b5cf6,#4338ca)', score: 11, pct: '11 pins', sub: '4 silver' },
+        { id: 'jordan', name: 'jordan_ak', glyph: '🌿', bg: 'linear-gradient(135deg,#10b981,#047857)', score: 8, pct: '8 pins', sub: '3 silver' },
+        { id: 'tessa', name: 'tessa', glyph: '🎆', bg: 'linear-gradient(135deg,#f59e0b,#d97706)', score: 5, pct: '5 pins', sub: '2 silver' },
+      ],
+      visits: [
+        { id: 'you', name: 'knicksak2', isViewer: true, glyph: '🚝', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', score: 18, pct: '18 visits', sub: '11 different' },
+        { id: 'sam', name: 'sam_wdw', glyph: '🏰', bg: 'linear-gradient(135deg,#8b5cf6,#4338ca)', score: 15, pct: '15 visits', sub: '10 different' },
+        { id: 'maya', name: 'maya_m', glyph: '🍿', bg: 'linear-gradient(135deg,#06b6d4,#2563eb)', score: 12, pct: '12 visits', sub: '8 different' },
+        { id: 'alex', name: 'alex_epcot', glyph: '🌐', bg: 'linear-gradient(135deg,#3b82f6,#1d4ed8)', score: 9, pct: '9 visits', sub: '7 different' },
+        { id: 'jordan', name: 'jordan_ak', glyph: '🌿', bg: 'linear-gradient(135deg,#10b981,#047857)', score: 7, pct: '7 visits', sub: '5 different' },
+        { id: 'tessa', name: 'tessa', glyph: '🎆', bg: 'linear-gradient(135deg,#f59e0b,#d97706)', score: 4, pct: '4 visits', sub: '4 different' },
+      ],
+      food: [
+        { id: 'you', name: 'knicksak2', isViewer: true, glyph: '🚝', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', score: 31, pct: '31 dishes', sub: 'Avg 8.4 ★' },
+        { id: 'alex', name: 'alex_epcot', glyph: '🌐', bg: 'linear-gradient(135deg,#3b82f6,#1d4ed8)', score: 26, pct: '26 dishes', sub: 'Avg 8.1 ★' },
+        { id: 'maya', name: 'maya_m', glyph: '🍿', bg: 'linear-gradient(135deg,#06b6d4,#2563eb)', score: 19, pct: '19 dishes', sub: 'Avg 7.9 ★' },
+        { id: 'jordan', name: 'jordan_ak', glyph: '🌿', bg: 'linear-gradient(135deg,#10b981,#047857)', score: 14, pct: '14 dishes', sub: 'Avg 8.6 ★' },
+        { id: 'sam', name: 'sam_wdw', glyph: '🏰', bg: 'linear-gradient(135deg,#8b5cf6,#4338ca)', score: 10, pct: '10 dishes', sub: 'Avg 7.5 ★' },
+        { id: 'tessa', name: 'tessa', glyph: '🎆', bg: 'linear-gradient(135deg,#f59e0b,#d97706)', score: 6, pct: '6 dishes', sub: 'Avg 8.0 ★' },
+      ],
+      mickeys: [
+        { id: 'you', name: 'knicksak2', isViewer: true, glyph: '🚝', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', score: 14, pct: '14 found', sub: 'Official Mickeys' },
+        { id: 'jordan', name: 'jordan_ak', glyph: '🌿', bg: 'linear-gradient(135deg,#10b981,#047857)', score: 11, pct: '11 found', sub: 'Official Mickeys' },
+        { id: 'maya', name: 'maya_m', glyph: '🍿', bg: 'linear-gradient(135deg,#06b6d4,#2563eb)', score: 8, pct: '8 found', sub: 'Official Mickeys' },
+        { id: 'sam', name: 'sam_wdw', glyph: '🏰', bg: 'linear-gradient(135deg,#8b5cf6,#4338ca)', score: 6, pct: '6 found', sub: 'Official Mickeys' },
+        { id: 'alex', name: 'alex_epcot', glyph: '🌐', bg: 'linear-gradient(135deg,#3b82f6,#1d4ed8)', score: 4, pct: '4 found', sub: 'Official Mickeys' },
+        { id: 'tessa', name: 'tessa', glyph: '🎆', bg: 'linear-gradient(135deg,#f59e0b,#d97706)', score: 2, pct: '2 found', sub: 'Official Mickeys' },
+      ],
+    };
+
+    const EXPERIENCES_DATA = [
+      { title: 'Guardians of the Galaxy: Cosmic Rewind', park: 'EPCOT', land: 'World Discovery', category: 'Ride', rating: '9.6', count: 142 },
+      { title: 'Star Wars: Rise of the Resistance', park: 'Hollywood Studios', land: "Galaxy's Edge", category: 'Ride', rating: '9.4', count: 128 },
+      { title: 'Avatar Flight of Passage', park: 'Animal Kingdom', land: 'Pandora', category: 'Ride', rating: '9.3', count: 115 },
+      { title: 'TRON Lightcycle / Run', park: 'Magic Kingdom', land: 'Tomorrowland', category: 'Ride', rating: '9.0', count: 96 },
+      { title: 'Happily Ever After', park: 'Magic Kingdom', land: 'Main Street, U.S.A.', category: 'Show', rating: '9.0', count: 84 },
+      { title: 'Festival of the Lion King', park: 'Animal Kingdom', land: 'Africa', category: 'Show', rating: '8.9', count: 61 },
+      { title: 'Sanaa', park: 'Resorts', land: 'Animal Kingdom Lodge', category: 'Restaurant', rating: '8.9', count: 52 },
+      { title: 'Topolino’s Terrace', park: 'Resorts', land: 'Riviera Resort', category: 'Restaurant', rating: '8.8', count: 47 },
+      { title: 'Festival of Fantasy Parade', park: 'Magic Kingdom', land: 'Frontierland', category: 'Parade', rating: '8.6', count: 38 },
+      { title: 'Jungle Cruise', park: 'Magic Kingdom', land: 'Adventureland', category: 'Ride', rating: '8.4', count: 74 },
+      { title: 'Meet Mickey at Town Square Theater', park: 'Magic Kingdom', land: 'Main Street, U.S.A.', category: 'Character_Meet', rating: '8.5', count: 29 },
+      { title: 'Gorilla Falls Exploration Trail', park: 'Animal Kingdom', land: 'Africa', category: 'Walkthrough', rating: '8.3', count: 33 },
+    ];
+
+    const DISHES_DATA = [
+      { title: 'Bread Service with 9 Accompaniments', venue: 'Sanaa', park: 'Resorts', rating: '9.5', count: 64 },
+      { title: 'Ronto Wrap', venue: "Ronto Roasters", park: 'Hollywood Studios', rating: '9.2', count: 89 },
+      { title: 'Dole Whip Pineapple Float', venue: 'Aloha Isle', park: 'Magic Kingdom', rating: '9.1', count: 112 },
+      { title: 'Cheeseburger Steamed Pods', venue: "Satu'li Canteen", park: 'Animal Kingdom', rating: '9.0', count: 71 },
+      { title: 'School Bread', venue: 'Kringla Bakeri Og Kafe', park: 'EPCOT', rating: '8.9', count: 53 },
+      { title: 'Warm Cinnamon Roll', venue: "Gaston's Tavern", park: 'Magic Kingdom', rating: '8.8', count: 46 },
+      { title: '‘Ohana Noodles & Bread Pudding', venue: '‘Ohana', park: 'Resorts', rating: '8.8', count: 41 },
+      { title: 'Totchos', venue: "Woody's Lunch Box", park: 'Hollywood Studios', rating: '8.6', count: 57 },
+      { title: 'Macaron Ice Cream Sandwich', venue: "L'Artisan des Glaces", park: 'EPCOT', rating: '8.5', count: 39 },
+    ];
+
+    const state = {
+      tabMode: '3tabs',       // '3tabs' | '2tabs'
+      activeTopTab: 'friends', // 'friends' | 'experiences' | 'dishes' (or 'community' in 2tabs)
+      communityKind: 'experiences',
+      friendsMetric: 'coverage',
+      friendsScope: 'all',
+      communityScope: 'all',
+      communityCategory: 'all',
+      dedupePodium: true,
+      heroSpotlight: true,
+      viewerRank: '1',         // '1' | '6'
+      sheetTarget: 'friends',  // which scope var parkSheet mutates
+    };
+
+    const parkColorMap = Object.fromEntries(SCOPES.map(s => [s.id, s.color]));
+    const catEmojiMap = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
+
+    // ------------------------------------------------------------
+    // Theme Scheme Controls (modern-web-guidance: dark-mode-toggle)
+    // ------------------------------------------------------------
+    const SCHEME_KEY = 'parkhq-lb-color-scheme';
+    const mqlDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function updateSchemeUI() {
+      let stored = null;
+      try { stored = localStorage.getItem(SCHEME_KEY); } catch {}
+      const active = stored === 'light' || stored === 'dark' ? stored : 'system';
+      const resolvedSys = mqlDark.matches ? 'Dark' : 'Light';
+      document.getElementById('btnSystemScheme').textContent = `System (${resolvedSys})`;
+      document.querySelectorAll('.scheme-btn').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.scheme === active));
+      });
+    }
+
+    function setScheme(mode) {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      if (mode === 'system') {
+        try { localStorage.removeItem(SCHEME_KEY); } catch {}
+        meta.content = 'light dark';
+      } else {
+        try { localStorage.setItem(SCHEME_KEY, mode); } catch {}
+        meta.content = mode;
+      }
+      updateSchemeUI();
+    }
+
+    document.querySelectorAll('.scheme-btn').forEach(btn => {
+      btn.addEventListener('click', () => setScheme(btn.dataset.scheme));
+    });
+
+    mqlDark.addEventListener('change', updateSchemeUI);
+    window.addEventListener('storage', (e) => {
+      if (e.key === SCHEME_KEY) {
+        const val = e.newValue;
+        document.querySelector('meta[name="color-scheme"]').content =
+          val === 'light' || val === 'dark' ? val : 'light dark';
+        updateSchemeUI();
+      }
+    });
+
+    // ------------------------------------------------------------
+    // Outer A/B Switches
+    // ------------------------------------------------------------
+    document.querySelectorAll('.ab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.ab;
+        const val = btn.dataset.val;
+        if (key === 'tabMode') {
+          state.tabMode = val;
+          if (val === '2tabs' && (state.activeTopTab === 'experiences' || state.activeTopTab === 'dishes')) {
+            state.communityKind = state.activeTopTab;
+            state.activeTopTab = 'community';
+          } else if (val === '3tabs' && state.activeTopTab === 'community') {
+            state.activeTopTab = state.communityKind;
+          }
+        } else if (key === 'dedupe') {
+          state.dedupePodium = val === 'yes';
+        } else if (key === 'hero') {
+          state.heroSpotlight = val === 'yes';
+        } else if (key === 'viewerRank') {
+          state.viewerRank = val;
+        }
+        document.querySelectorAll(`.ab-btn[data-ab="${key}"]`).forEach(b => {
+          b.setAttribute('aria-pressed', String(b.dataset.val === val));
+        });
+        render();
+      });
+    });
+
+    // ------------------------------------------------------------
+    // Dialog Light-Dismiss Fallback (Safari compat per modern-web-guidance)
+    // ------------------------------------------------------------
+    document.querySelectorAll('dialog').forEach(dlg => {
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        dlg.addEventListener('click', (event) => {
+          if (event.target !== dlg) return;
+          const rect = dlg.getBoundingClientRect();
+          const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height
+            && rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+          if (!inside) dlg.close();
+        });
+      }
+    });
+
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('is-visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('is-visible'), 2200);
+    }
+
+    function openParkSheet(target) {
+      state.sheetTarget = target;
+      const current = target === 'friends' ? state.friendsScope : state.communityScope;
+      const container = document.getElementById('parkSheetOptions');
+      container.innerHTML = SCOPES.map(s => `
+        <button type="button" class="sheet-option" aria-selected="${s.id === current}" onclick="selectParkScope('${s.id}')">
+          <span class="sheet-option-left">
+            <span class="park-dot" style="background:${s.color};width:10px;height:10px;"></span>
+            <span>${s.label}</span>
+          </span>
+          <span>${s.id === current ? '✓' : ''}</span>
+        </button>
+      `).join('');
+      document.getElementById('parkSheet').showModal();
+    }
+
+    function selectParkScope(scopeId) {
+      if (state.sheetTarget === 'friends') state.friendsScope = scopeId;
+      else state.communityScope = scopeId;
+      document.getElementById('parkSheet').close();
+      render();
+    }
+
+    function openCategorySheet() {
+      const container = document.getElementById('categorySheetOptions');
+      container.innerHTML = CATEGORIES.map(c => `
+        <button type="button" class="sheet-option" aria-selected="${c.id === state.communityCategory}" onclick="selectCategory('${c.id}')">
+          <span class="sheet-option-left">
+            <span>${c.emoji}</span>
+            <span>${c.label}</span>
+          </span>
+          <span>${c.id === state.communityCategory ? '✓' : ''}</span>
+        </button>
+      `).join('');
+      document.getElementById('categorySheet').showModal();
+    }
+
+    function selectCategory(catId) {
+      state.communityCategory = catId;
+      document.getElementById('categorySheet').close();
+      render();
+    }
+
+    function getCrewRows() {
+      const base = CREW_BASE[state.friendsMetric].map(item => ({ ...item }));
+      // Adjust slightly if viewerRank === '6' to demonstrate pinned "Your rank" dock
+      let list = base;
+      if (state.viewerRank === '6') {
+        const viewer = list.find(x => x.isViewer);
+        const others = list.filter(x => !x.isViewer);
+        list = [...others, { ...viewer, score: 1, pct: state.friendsMetric === 'coverage' ? '0.1%' : '1', sub: '1 experience' }];
+      }
+      // Recompute scope adjustment lightly for Coverage
+      if (state.friendsMetric === 'coverage' && state.friendsScope !== 'all') {
+        list = list.map((row, idx) => ({
+          ...row,
+          pct: `${(Math.max(1, row.score - idx) * 0.4).toFixed(1)}%`,
+          sub: `${Math.max(1, Math.ceil(row.score / 2))} experiences`,
+        }));
+      }
+      return list.map((row, i) => ({ ...row, rank: i + 1 }));
+    }
+
+    function renderHeaderTabs() {
+      const tabsEl = document.getElementById('headerTabs');
+      const subEl = document.getElementById('headerSubtitle');
+      const currentMode = state.tabMode === '3tabs'
+        ? state.activeTopTab
+        : (state.activeTopTab === 'friends' ? 'friends' : state.communityKind);
+
+      subEl.textContent = currentMode === 'friends'
+        ? 'All-time crew standings'
+        : currentMode === 'experiences'
+          ? 'Highest-rated parks & rides'
+          : 'Top community menu favorites';
+
+      if (state.tabMode === '3tabs') {
+        const tabs = [
+          { id: 'friends', label: 'Crew' },
+          { id: 'experiences', label: 'Experiences' },
+          { id: 'dishes', label: 'Dishes' },
+        ];
+        tabsEl.innerHTML = tabs.map(t => `
+          <button type="button" role="tab" class="header-tab" aria-selected="${state.activeTopTab === t.id}" onclick="switchTopTab('${t.id}')">
+            ${t.label}
+          </button>
+        `).join('');
+      } else {
+        const tabs = [
+          { id: 'friends', label: 'Friends' },
+          { id: 'community', label: 'Community' },
+        ];
+        tabsEl.innerHTML = tabs.map(t => `
+          <button type="button" role="tab" class="header-tab" aria-selected="${state.activeTopTab === t.id}" onclick="switchTopTab('${t.id}')">
+            ${t.label}
+          </button>
+        `).join('');
+      }
+    }
+
+    function switchTopTab(id) {
+      state.activeTopTab = id;
+      render();
+    }
+
+    function setMetric(id) {
+      state.friendsMetric = id;
+      render();
+    }
+
+    function renderFriendsView() {
+      const dock = document.getElementById('yourRankDock');
+      const body = document.getElementById('screenBody');
+      const rows = getCrewRows();
+      const top3 = rows.slice(0, 3);
+      const podiumOrder = [top3[1], top3[0], top3[2]]; // #2 left, #1 center, #3 right
+      const listRows = state.dedupePodium ? rows.slice(3) : rows;
+      const scopeObj = SCOPES.find(s => s.id === state.friendsScope);
+      const metricMeta = METRICS.find(m => m.id === state.friendsMetric);
+      const viewer = rows.find(r => r.isViewer);
+      const showDock = state.viewerRank === '6';
+
+      dock.hidden = !showDock;
+      body.classList.toggle('with-dock', showDock);
+
+      if (showDock && viewer) {
+        dock.innerHTML = `
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <span class="rank-circle" style="background:var(--primary);color:#fff;">#${viewer.rank}</span>
+            <span class="avatar row-avatar" style="background:${viewer.bg}">${viewer.glyph}</span>
+            <div style="min-width:0;">
+              <div style="font-size:13px;font-weight:800;">Your rank <span class="you-tag">You</span></div>
+              <div style="font-size:11.5px;color:var(--text-secondary);">${viewer.sub}</div>
+            </div>
+          </div>
+          <div style="font-family:'Outfit',sans-serif;font-size:17px;font-weight:800;">${viewer.pct}</div>
+        `;
+      }
+
+      const utilityLeft = state.friendsMetric === 'coverage'
+        ? `<button type="button" class="dropdown-trigger ${state.friendsScope !== 'all' ? 'is-filtered' : ''}" onclick="openParkSheet('friends')">
+            <span class="park-dot" style="background:${scopeObj.color}"></span>
+            <span>${scopeObj.label}</span>
+            <span aria-hidden="true">▾</span>
+          </button>`
+        : `<span class="metric-hint">${metricMeta.hint}</span>`;
+
+      const standingPct = state.viewerRank === '1' ? 'Ahead of 94% of ParkHQ' : 'Ahead of 18% of ParkHQ';
+
+      return `
+        <div class="metric-dock" role="group" aria-label="Crew metric">
+          ${METRICS.map(m => `
+            <button type="button" class="metric-btn" aria-pressed="${state.friendsMetric === m.id}" onclick="setMetric('${m.id}')">
+              ${m.icon}
+              <span>${m.label}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="utility-bar">
+          <div class="filter-triggers">${utilityLeft}</div>
+          <div class="standing-pill" title="Live global standing">
+            <span aria-hidden="true">🌍</span>
+            <span>${standingPct}</span>
+          </div>
+        </div>
+
+        <section class="podium-stage" aria-label="Top 3 standings">
+          ${podiumOrder.map(entry => {
+            const rankClass = `rank-${entry.rank}`;
+            const badge = entry.rank === 1 ? '👑 #1' : entry.rank === 2 ? '🥈 #2' : '🥉 #3';
+            const interactive = !entry.isViewer;
+            const tag = interactive ? 'button' : 'div';
+            const attrs = interactive
+              ? `type="button" onclick="showToast('Compare stats with ${entry.name}')"`
+              : '';
+            return `
+              <${tag} class="podium-card ${rankClass}" ${attrs}>
+                <span class="podium-medal">${badge}</span>
+                <span class="avatar" style="background:${entry.bg}">${entry.glyph}</span>
+                <div class="podium-name">
+                  <span>${entry.name}</span>
+                  ${entry.isViewer ? '<span class="you-tag">You</span>' : ''}
+                </div>
+                <div class="podium-primary">${entry.pct}</div>
+                <div class="podium-secondary">${entry.sub}</div>
+                ${interactive ? '<div class="podium-compare">Compare ›</div>' : ''}
+              </${tag}>
+            `;
+          }).join('')}
+        </section>
+
+        <div class="section-divider">
+          <span>${state.dedupePodium ? 'Rest of the crew' : 'Full rankings'}</span>
+          <span>${rows.length} people</span>
+        </div>
+
+        <section class="row-list" aria-label="Ranked crew list">
+          ${listRows.map(entry => {
+            const tag = entry.isViewer ? 'div' : 'button';
+            const attrs = entry.isViewer ? '' : `type="button" onclick="showToast('Compare stats with ${entry.name}')"`;
+            return `
+              <${tag} class="friend-row ${entry.isViewer ? 'is-viewer' : ''}" ${attrs}>
+                <span class="rank-circle">${entry.rank}</span>
+                <span class="avatar row-avatar" style="background:${entry.bg}">${entry.glyph}</span>
+                <div class="row-main">
+                  <div class="row-name-line">
+                    <span class="row-name">${entry.name}</span>
+                    ${entry.isViewer ? '<span class="you-tag">You</span>' : ''}
+                  </div>
+                  <div class="row-sub">${entry.sub}</div>
+                </div>
+                <div class="row-score">
+                  <span>${entry.pct}</span>
+                  ${entry.isViewer ? '' : '<span class="chevron" aria-hidden="true">›</span>'}
+                </div>
+              </${tag}>
+            `;
+          }).join('')}
+        </section>
+      `;
+    }
+
+    function renderCommunityView(kind) {
+      document.getElementById('yourRankDock').hidden = true;
+      document.getElementById('screenBody').classList.remove('with-dock');
+
+      const scopeObj = SCOPES.find(s => s.id === state.communityScope);
+      const catObj = catEmojiMap[state.communityCategory];
+      const hasFilters = state.communityScope !== 'all' || (kind === 'experiences' && state.communityCategory !== 'all');
+
+      const items = kind === 'experiences'
+        ? EXPERIENCES_DATA.filter(item =>
+            (state.communityScope === 'all' || item.park === state.communityScope) &&
+            (state.communityCategory === 'all' || item.category === state.communityCategory)
+          )
+        : DISHES_DATA.filter(item =>
+            state.communityScope === 'all' || item.park === state.communityScope
+          );
+
+      const inlineSwitch = state.tabMode === '2tabs' ? `
+        <div class="inline-board-toggle">
+          <button type="button" class="inline-board-btn" aria-pressed="${kind === 'experiences'}" onclick="state.communityKind='experiences';render()">Experiences</button>
+          <button type="button" class="inline-board-btn" aria-pressed="${kind === 'dishes'}" onclick="state.communityKind='dishes';render()">Dishes</button>
+        </div>
+      ` : '';
+
+      const filterBar = `
+        <div class="utility-bar">
+          <div class="filter-triggers">
+            <button type="button" class="dropdown-trigger ${state.communityScope !== 'all' ? 'is-filtered' : ''}" onclick="openParkSheet('community')">
+              <span class="park-dot" style="background:${scopeObj.color}"></span>
+              <span>${scopeObj.label}</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+            ${kind === 'experiences' ? `
+              <button type="button" class="dropdown-trigger ${state.communityCategory !== 'all' ? 'is-filtered' : ''}" onclick="openCategorySheet()">
+                <span>${catObj.emoji}</span>
+                <span>${catObj.label}</span>
+                <span aria-hidden="true">▾</span>
+              </button>
+            ` : ''}
+            ${hasFilters ? `<button type="button" class="reset-chip" onclick="resetCommunityFilters()">Reset ×</button>` : ''}
+          </div>
+          <span class="metric-hint">${items.length} rated</span>
+        </div>
+      `;
+
+      if (items.length === 0) {
+        return `
+          ${inlineSwitch}
+          ${filterBar}
+          <div class="empty-state">
+            <span style="font-size:28px;">✨</span>
+            <h3>No matches for those filters</h3>
+            <p>Try widening the park or type filter to see the top community picks.</p>
+            <button type="button" class="dropdown-trigger is-filtered" onclick="resetCommunityFilters()">Clear filters</button>
+          </div>
+        `;
+      }
+
+      const cardsHtml = items.map((item, idx) => {
+        const rank = idx + 1;
+        const parkColor = parkColorMap[item.park] || 'var(--primary-fg)';
+        const cat = kind === 'experiences' ? catEmojiMap[item.category] : { emoji: '🍽️', label: item.venue };
+        const subline = kind === 'experiences'
+          ? `<span class="cat-inline">${cat.emoji} ${cat.label}</span> · ${item.park} · ${item.land}`
+          : `<span class="cat-inline">🍽️ ${item.venue}</span> · ${item.park}`;
+        const tapMsg = kind === 'experiences'
+          ? `Opens Experience Detail: ${item.title}`
+          : `Opens Menu at ${item.venue} (${item.title})`;
+
+        if (rank === 1 && state.heroSpotlight) {
+          return `
+            <button type="button" class="community-card is-hero-first" style="--card-park-color:${parkColor}" onclick="showToast('${tapMsg.replace(/'/g, "\\'")}')">
+              <div class="hero-top-line">
+                <span class="hero-crown-tag">👑 #1 Top Rated</span>
+                <span class="hero-park-tag">
+                  <span class="park-dot" style="background:${parkColor}"></span>
+                  ${item.park}
+                </span>
+              </div>
+              <div class="hero-body">
+                <div style="min-width:0;">
+                  <h3 class="hero-title">${item.title}</h3>
+                  <div class="hero-sub">${subline}</div>
+                </div>
+                <div class="rating-col">
+                  <div class="rating-score"><span class="rating-star">★</span> ${item.rating}</div>
+                  <div class="rating-count">${item.count} ratings</div>
+                </div>
+              </div>
+            </button>
+          `;
+        }
+
+        const medalCls = rank <= 3 ? `m-${rank}` : '';
+        const rankLabel = rank === 1 ? '👑' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank;
+
+        return `
+          <button type="button" class="community-card" style="--card-park-color:${parkColor}" onclick="showToast('${tapMsg.replace(/'/g, "\\'")}')">
+            <span class="medal-badge ${medalCls}">${rankLabel}</span>
+            <div class="community-main">
+              <div class="community-title">${item.title}</div>
+              <div class="community-meta">${subline}</div>
+            </div>
+            <div class="rating-col">
+              <div class="rating-score"><span class="rating-star">★</span> ${item.rating}</div>
+              <div class="rating-count">${item.count} ratings</div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        ${inlineSwitch}
+        ${filterBar}
+        <section class="row-list" aria-label="Community rankings">
+          ${cardsHtml}
+        </section>
+      `;
+    }
+
+    function resetCommunityFilters() {
+      state.communityScope = 'all';
+      state.communityCategory = 'all';
+      render();
+    }
+
+    function render() {
+      renderHeaderTabs();
+      const body = document.getElementById('screenBody');
+      if (state.activeTopTab === 'friends') {
+        body.innerHTML = renderFriendsView();
+      } else if (state.activeTopTab === 'experiences') {
+        body.innerHTML = renderCommunityView('experiences');
+      } else if (state.activeTopTab === 'dishes') {
+        body.innerHTML = renderCommunityView('dishes');
+      } else {
+        body.innerHTML = renderCommunityView(state.communityKind);
+      }
+    }
+
+    updateSchemeUI();
+    render();
+  </script>
+</body>
+</html>

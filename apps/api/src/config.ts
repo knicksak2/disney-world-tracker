@@ -418,6 +418,12 @@ const envSchema = z.object({
   FEEDBACK_PER_HOUR: permissivePhotoNumber(5),
   FEEDBACK_PER_DAY: permissivePhotoNumber(20),
   FEEDBACK_RETENTION_DAYS: permissivePhotoNumber(90),
+  LEADERBOARDS_STATEMENT_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(60_000)
+    .default(5000),
 })
   .superRefine((data, ctx) => {
     if (data.TRIP_BOOKING_CRON_SECRET) {
@@ -835,6 +841,9 @@ export interface AppConfig {
     readonly typicalMinSamples: number;
   };
   readonly ticketPrices?: TicketPricesConfig;
+  readonly leaderboards?: {
+    readonly statementTimeoutMs: number;
+  };
   readonly photos: PhotoConfig;
   readonly disney: {
     readonly syncGateway: {
@@ -1278,6 +1287,9 @@ export function loadConfig(
         data.FEEDBACK_RETENTION_DAYS <= 3650
           ? data.FEEDBACK_RETENTION_DAYS
           : DEFAULT_FEEDBACK_CONFIG.retentionDays,
+    },
+    leaderboards: {
+      statementTimeoutMs: data.LEADERBOARDS_STATEMENT_TIMEOUT_MS,
     },
   };
 }

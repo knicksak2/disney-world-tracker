@@ -197,6 +197,37 @@ export function YouAndCrewContent({ embedded = false }: YouAndCrewContentProps):
           </Pressable>
         </View>
 
+        <Card
+          style={styles.leaderboardsCard}
+          testID="you-and-crew-leaderboards-card"
+        >
+          <Pressable
+            style={styles.leaderboardsPressable}
+            onPress={() =>
+              navigation.navigate('Leaderboards', { initialTab: 'friends' })
+            }
+            accessibilityRole="button"
+            accessibilityLabel="Open Crew Leaderboards"
+            testID="crew-leaderboards-entry-button"
+          >
+            <View
+              style={[
+                styles.leaderboardsIconWrap,
+                { backgroundColor: shareIcon.trophyBg },
+              ]}
+            >
+              <Ionicons name="trophy-outline" size={20} color={shareIcon.trophyFg} />
+            </View>
+            <View style={styles.leaderboardsText}>
+              <Text style={styles.leaderboardsTitle}>Crew Leaderboards</Text>
+              <Text style={styles.leaderboardsSubtitle}>
+                Compare coverage, pins, visits, food & Hidden Mickeys
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={t.color.textSecondary} />
+          </Pressable>
+        </Card>
+
         {friendsQuery.isLoading && !friendsQuery.data ? (
           <Card style={styles.loadingCard}>
             <ActivityIndicator color={t.color.primaryFg} />
@@ -553,5 +584,36 @@ const useStyles = makeStyles((t) => ({
   errorText: {
     ...t.typography.meta,
     color: t.color.danger,
+  },
+  leaderboardsCard: {
+    padding: 0,
+    overflow: 'hidden',
+  },
+  leaderboardsPressable: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: t.spacing.md,
+    gap: t.spacing.sm,
+  },
+  leaderboardsIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  leaderboardsText: {
+    flex: 1,
+    gap: 2,
+  },
+  leaderboardsTitle: {
+    ...t.typography.body,
+    fontWeight: '700',
+    color: t.color.textPrimary,
+  },
+  leaderboardsSubtitle: {
+    ...t.typography.meta,
+    fontSize: 12,
+    color: t.color.textSecondary,
   },
 }));

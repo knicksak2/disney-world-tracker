@@ -297,4 +297,27 @@ export type {
   QuickCompletionsInput,
 } from './Onboarding.js';
 
+// Leaderboards schemas
+export {
+  friendsLeaderboardMetricSchema,
+  leaderboardScopeSchema,
+  communityLeaderboardKindSchema,
+  communityExperienceCategoryFilterSchema,
+  friendsLeaderboardQuerySchema,
+  communityExperiencesQuerySchema,
+  communityDishesQuerySchema,
+  pinTierCountsSchema,
+  friendsLeaderboardEntrySchema,
+  friendsLeaderboardResponseSchema,
+  communityExperienceEntrySchema,
+  communityExperiencesResponseSchema,
+  communityDishEntrySchema,
+  communityDishesResponseSchema,
+} from './Leaderboards.js';
+export type {
+  FriendsLeaderboardQuery,
+  CommunityExperiencesQuery,
+  CommunityDishesQuery,
+} from './Leaderboards.js';
+
 

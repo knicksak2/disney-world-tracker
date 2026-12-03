@@ -719,7 +719,10 @@ describe('HomeScreen (Requirements 2.1–2.5)', () => {
     expect(await screen.findByText('Highest-Rated Experiences')).toBeTruthy();
     const seeAll = screen.getByTestId('home-leaderboard-see-all');
     fireEvent.press(seeAll);
-    expect(mockNavigate).toHaveBeenCalledWith('Explore', { screen: 'CatalogList' });
+    expect(mockNavigate).toHaveBeenCalledWith('Leaderboards', {
+      initialTab: 'community',
+      initialCommunityKind: 'experiences',
+    });
 
     const jungleRow = await screen.findByTestId('home-leaderboard-row-exp-jungle');
     expect(jungleRow).toBeTruthy();

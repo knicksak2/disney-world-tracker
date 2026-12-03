@@ -48,6 +48,7 @@ import {
   ActivityIndicator,
   Pressable,
   ScrollView,
+  Text,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -64,6 +65,7 @@ import type {
 import { makeStyles } from '../../theme/makeStyles';
 import { useAppTheme } from '../../theme/useAppTheme';
 import {
+  Card,
   EmptyState,
   GradientHeader,
   PrimaryButton,
@@ -244,6 +246,7 @@ export default function StatsScreen(): JSX.Element {
   const styles = useStyles();
   const t = useAppTheme();
   const navigation = useNavigation<NavigationProp<StatsHubNavParamList>>();
+  const rootNavigation = useNavigation<NavigationProp<RootStackParamList>>();
 
   // The single shared stats query — the one source of truth every detail screen
   // reads from (R4.1). Opts into the percentile brag (`?percentile=true`, R10.1).
@@ -361,6 +364,42 @@ export default function StatsScreen(): JSX.Element {
             testID={`stats-highlight-${highlight.id}`}
           />
         ))}
+
+        {/* Leaderboards entry — compare with friends & explore top community picks */}
+        <Card
+          onPress={() =>
+            rootNavigation.navigate('Leaderboards', { initialTab: 'friends' })
+          }
+          accessibilityRole="button"
+          accessibilityLabel="Leaderboards. Crew and community rankings. Opens leaderboards."
+          style={styles.leaderboardsCard}
+          testID="stats-leaderboards-card"
+        >
+          <View style={styles.leaderboardsRow}>
+            <View
+              style={[
+                styles.leaderboardsIconTile,
+                { backgroundColor: t.color.warningSurface },
+              ]}
+            >
+              <Ionicons name="trophy" size={20} color={t.color.accentDark} />
+            </View>
+            <View style={styles.leaderboardsBody}>
+              <Text style={styles.leaderboardsTitle}>Leaderboards</Text>
+              <Text style={styles.leaderboardsHeadline} numberOfLines={2}>
+                Crew & community rankings
+              </Text>
+              <Text style={styles.leaderboardsSubtext} numberOfLines={1}>
+                Compare coverage, pins, visits, food & top picks
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={t.color.textSecondary}
+            />
+          </View>
+        </Card>
       </ScrollView>
     </ScreenContainer>
   );
@@ -411,5 +450,38 @@ const useStyles = makeStyles((t) => ({
   },
   shareBtnDisabled: {
     opacity: 0.4,
+  },
+  leaderboardsCard: {
+    paddingVertical: t.spacing.md,
+  },
+  leaderboardsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: t.spacing.md,
+  },
+  leaderboardsIconTile: {
+    width: 42,
+    height: 42,
+    borderRadius: t.radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  leaderboardsBody: {
+    flex: 1,
+    gap: 2,
+  },
+  leaderboardsTitle: {
+    ...t.typography.meta,
+    color: t.color.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  leaderboardsHeadline: {
+    ...t.typography.subtitle,
+    color: t.color.textPrimary,
+  },
+  leaderboardsSubtext: {
+    ...t.typography.meta,
+    color: t.color.textSecondary,
   },
 }));

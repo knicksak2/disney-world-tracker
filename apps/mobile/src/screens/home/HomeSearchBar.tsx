@@ -624,6 +624,16 @@ export function HomeSearchBar(): JSX.Element {
 
       // Crew, Social, Games & Settings
       {
+        id: 'tool-leaderboards',
+        title: 'Leaderboards',
+        subtitle: 'Crew rankings & top-rated experiences',
+        breadcrumb: 'Home › Leaderboards',
+        keywords: 'leaderboard leaderboards rankings standings top rated friends crew dishes',
+        icon: 'trophy-outline',
+        tag: 'Social',
+        onPress: () => navigation.navigate('Leaderboards', { initialTab: 'friends' }),
+      },
+      {
         id: 'tool-mickeys',
         title: 'Hidden Mickeys',
         subtitle: 'Scavenger hunt clues & progress',

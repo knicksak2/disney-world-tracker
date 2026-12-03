@@ -250,6 +250,10 @@ describe('CollectionScreen — Disney Vault Hub', () => {
               component={() => <DummyScreen testID="screen-stats" />}
             />
             <Stack.Screen
+              name="Leaderboards"
+              component={() => <DummyScreen testID="screen-leaderboards" />}
+            />
+            <Stack.Screen
               name="YouAndCrew"
               component={() => <DummyScreen testID="screen-you-and-crew" />}
             />
@@ -287,6 +291,21 @@ describe('CollectionScreen — Disney Vault Hub', () => {
     expect(screen.queryByTestId('collection-food-view')).toBeNull();
     expect(screen.queryByTestId('collection-lists-view')).toBeNull();
     expect(screen.queryByTestId('collection-stats-view')).toBeNull();
+  });
+
+  it('gives all 4 segmented tabs at least a 44px minimum height and vertical hitSlop without horizontal overlap', () => {
+    renderCollection();
+
+    const tabIds = ['vault-seg-pins', 'vault-seg-food', 'vault-seg-lists', 'vault-seg-stats'] as const;
+    for (const id of tabIds) {
+      const tab = screen.getByTestId(id);
+      const rawStyle = tab.props.style;
+      const resolvedStyle = StyleSheet.flatten(
+        typeof rawStyle === 'function' ? rawStyle({ pressed: false }) : rawStyle,
+      );
+      expect(resolvedStyle.minHeight).toBeGreaterThanOrEqual(44);
+      expect(tab.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 0, right: 0 });
+    }
   });
 
   it('defers Food, Lists, and Stats API queries until their sub-tabs are activated', () => {
@@ -823,6 +842,19 @@ describe('CollectionScreen — Disney Vault Hub', () => {
     fireEvent.press(statsBtn);
     await waitFor(() => {
       expect(navRef.getCurrentRoute()?.name).toBe('Stats');
+    });
+  });
+
+  it('navigates to Leaderboards from the Park Stats View Leaderboards shortcut', async () => {
+    const navRef = createNavigationContainerRef();
+    renderCollection(navRef);
+
+    fireEvent.press(screen.getByTestId('vault-seg-stats'));
+    const lbBtn = await screen.findByTestId('collection-stats-leaderboards-button');
+    fireEvent.press(lbBtn);
+    await waitFor(() => {
+      expect(navRef.getCurrentRoute()?.name).toBe('Leaderboards');
+      expect(navRef.getCurrentRoute()?.params).toEqual({ initialTab: 'friends' });
     });
   });
 

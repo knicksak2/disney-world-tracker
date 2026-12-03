@@ -7,6 +7,7 @@ import { StyleSheet } from 'react-native';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ExperienceCategory } from '@dwt/shared';
 
 jest.mock('../../../api/client', () => {
@@ -32,7 +33,7 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(async () => undefined),
 }));
 
-import FloatingActionDock from '../FloatingActionDock';
+import FloatingActionDock, { DOCK_BOTTOM_MARGIN } from '../FloatingActionDock';
 import PassportAndLoreLens from '../PassportAndLoreLens';
 import { DOCK } from '../FloatingActionDock.palette';
 import { LORE } from '../PassportAndLoreLens.palette';
@@ -252,6 +253,43 @@ describe('FloatingActionDock (Requirements 19.1 - 19.7)', () => {
     fireEvent.press(secondary);
     expect(mockHandlers.onAddToPlan).toHaveBeenCalledTimes(1);
     expect(mockHandlers.onReserve).not.toHaveBeenCalled();
+  });
+
+  test('lifts the floating dock above the Android/iOS bottom system navigation inset', () => {
+    const bottomInset = 48;
+    const { rerender } = render(
+      <SafeAreaInsetsContext.Provider
+        value={{ top: 0, bottom: bottomInset, left: 0, right: 0 }}
+      >
+        <FloatingActionDock
+          category="Ride"
+          activeLens="today"
+          {...mockHandlers}
+        />
+      </SafeAreaInsetsContext.Provider>,
+    );
+
+    const raisedDock = StyleSheet.flatten(
+      screen.getByTestId('floating-action-dock').props.style,
+    );
+    expect(raisedDock.bottom).toBe(DOCK_BOTTOM_MARGIN + bottomInset);
+
+    rerender(
+      <SafeAreaInsetsContext.Provider
+        value={{ top: 0, bottom: 0, left: 0, right: 0 }}
+      >
+        <FloatingActionDock
+          category="Ride"
+          activeLens="today"
+          {...mockHandlers}
+        />
+      </SafeAreaInsetsContext.Provider>,
+    );
+
+    const defaultDock = StyleSheet.flatten(
+      screen.getByTestId('floating-action-dock').props.style,
+    );
+    expect(defaultDock.bottom).toBe(DOCK_BOTTOM_MARGIN);
   });
 });
 

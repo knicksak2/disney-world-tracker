@@ -17,6 +17,7 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ExperienceCategory } from '@dwt/shared';
 
 import { withAlpha } from '../../theme/theme';
@@ -68,6 +69,11 @@ export default function FloatingActionDock({
 }: FloatingActionDockProps): JSX.Element {
   const styles = useStyles();
   const t = useAppTheme();
+  // Consume the inset context directly (not `useSafeAreaInsets`, which throws
+  // when no SafeAreaProvider is mounted in tests) so the floating dock clears
+  // the Android system navigation bar (edge-to-edge) and iOS home indicator.
+  const insets = React.useContext(SafeAreaInsetsContext);
+  const bottomOffset = DOCK_BOTTOM_MARGIN + (insets?.bottom ?? 0);
   const isRestaurant = category === 'Restaurant';
   const reserveHandler = onReserve ?? onReserveTable ?? (() => {});
 
@@ -129,7 +135,10 @@ export default function FloatingActionDock({
   }
 
   return (
-    <View style={styles.container} testID="floating-action-dock">
+    <View
+      style={[styles.container, { bottom: bottomOffset }]}
+      testID="floating-action-dock"
+    >
       <Pressable
         onPress={primaryHandler}
         accessibilityRole="button"
@@ -179,11 +188,12 @@ export default function FloatingActionDock({
 // ---------------------------------------------------------------------------
 
 export const DOCK_HEIGHT = 80;
+export const DOCK_BOTTOM_MARGIN = 14;
 
 const useStyles = makeStyles((t) => ({
   container: {
     position: 'absolute',
-    bottom: 14,
+    bottom: DOCK_BOTTOM_MARGIN,
     left: 14,
     right: 14,
     flexDirection: 'row',

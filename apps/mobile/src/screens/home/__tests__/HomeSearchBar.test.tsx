@@ -308,6 +308,10 @@ describe('HomeSearchBar', () => {
     fireEvent.changeText(screen.getByTestId('home-search-input'), 'onboard');
     fireEvent.press(screen.getByTestId('home-search-result-tool-onboarding-preview'));
     expect(mockNavigate).toHaveBeenCalledWith('OnboardingFlow', { mode: 'preview' });
+
+    fireEvent.changeText(screen.getByTestId('home-search-input'), 'leaderboard');
+    fireEvent.press(screen.getByTestId('home-search-result-tool-leaderboards'));
+    expect(mockNavigate).toHaveBeenCalledWith('Leaderboards', { initialTab: 'friends' });
   });
 
   it('omits Preview Onboarding tool shortcut when __DEV__ is false', () => {
