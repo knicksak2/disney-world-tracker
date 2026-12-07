@@ -561,7 +561,34 @@ Profiles (all target the hosted Render API):
 | `preview` | internal Android **APK** | quickest way to get a real build on your own phone |
 | `production` | store-ready build (`autoIncrement: true`) | app store submission |
 
-When the build finishes, EAS prints a URL — open it on the phone (or scan the QR) to download and install the APK. For iOS you'd use `-p ios` with an appropriate profile and Apple credentials.
+When the build finishes, EAS prints a URL — open it on the phone (or scan the QR) to download and install the APK. iPhone builds go through TestFlight instead; see [iOS via TestFlight](#ios-via-testflight).
+
+#### iOS via TestFlight
+
+Needs a paid Apple Developer Program account. The app record is **ParkHQ** in App Store Connect with bundle ID `com.parkhq` (the same id as the Android package). The bundle id cannot change once the app record exists. The listing name is separate from the home-screen name, which comes from `name` in `app.config.ts`.
+
+```bash
+cd apps/mobile
+eas build --platform ios --profile production   # store-distribution build; only this profile works for TestFlight
+eas submit --platform ios --latest              # uploads to App Store Connect
+```
+
+- **Use `production`.** `preview` and `development` make ad-hoc/internal builds that TestFlight rejects. `autoIncrement` bumps the iOS build number, which Apple requires to be unique per upload. Android build numbers are tracked separately.
+- **Apple ID login can fail** with `Authentication with Apple Developer Portal failed! iTunes service key is empty`. This happened on the first build for this account, with a correct password and 2FA code. Log in with an App Store Connect API key instead. Create one under App Store Connect → Users and Access → Integrations (Admin access), then set these in the same PowerShell window before running the build. Keep the `.p8` file outside the repo and never commit it:
+
+  ```powershell
+  $env:EXPO_ASC_API_KEY_PATH = "C:\path\to\AuthKey_XXXXXXXXXX.p8"
+  $env:EXPO_ASC_KEY_ID = "<key id>"
+  $env:EXPO_ASC_ISSUER_ID = "<issuer id>"
+  $env:EXPO_APPLE_TEAM_ID = "<team id>"
+  $env:EXPO_APPLE_TEAM_TYPE = "INDIVIDUAL"      # or COMPANY_OR_ORGANIZATION
+  npx eas-cli@latest build --platform ios --profile production
+  ```
+
+  The first `eas submit` offers to generate a separate key for submissions (`APP_MANAGER` role is enough); EAS stores it, so later submits need no Apple login.
+- **Export compliance.** After processing, each build shows "Missing Compliance" until you answer the question in App Store Connect. The app only uses HTTPS and the iOS Keychain, so answer that it uses none of the listed algorithms.
+- **Testers.** Install the free **TestFlight** app, then open the invite. Internal testers (App Store Connect team members) install immediately. For friends and family, use an External group in TestFlight → External Testing with a public link. The first build of each version goes through Beta App Review (about a day), and testers cannot install until it passes. Apple asks for a feedback email, contact details, a privacy-policy URL (`https://dwt-api.onrender.com/privacy`) and, because the app needs an account, a review login. Registration has no email verification, so any address works for that account. These details are editable later under TestFlight → Test Information.
+- **Builds expire** 90 days after upload. Upload a new build before then.
 
 > Because there's no OTA channel, the sequence for a full change is: push to `develop` (API), then rebuild and reinstall the app. A backend-only change needs no rebuild; a mobile-only JS change still needs a full `eas build`.
 
