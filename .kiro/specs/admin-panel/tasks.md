@@ -377,6 +377,14 @@ small, independently testable wave: a repo method, a route, and its tests.
     - Add `apps/api/src/services/admin/__tests__/pinRoutes.test.ts` covering Property 12 (`fast-check` >= 100 runs), `pg-mem` `getPinSystemSummary` integration, and `server.inject` checks for auth, CSRF same-origin, HTML rendering, catalog + JS serving, and missing-dir 404; extend `apps/api/src/services/admin/__tests__/routes.test.ts` for upgraded `/admin/users/:userId/pins` columns and `/admin` nav link.
     - _Requirements: 12.4, 21.1, 21.2, 21.3, 21.4_
 
+- [x] 26. User Directory & Enriched User Detail (R22)
+  - [x] 26.1 Pure helpers (`userDirectory.ts`) and `AdminRepo` extensions (`listUsers`, `findUserById`, `getUserLockout`, enriched `AdminUserSummary`)
+    - _Requirements: 22.1, 22.2, 22.3_
+  - [x] 26.2 Wire `GET /admin/users` directory, `GET /admin/users/:userId` detail, `POST /admin/users/:userId/revoke-sessions` same-origin enforcement, `Cache-Control: private, no-store`, and navigation updates
+    - _Requirements: 22.1, 22.2, 22.3, 22.4_
+  - [x] 26.3 Write Property 13, `pg-mem` repo tests, and `server.inject` route tests (`userDirectory.test.ts`, `routes.test.ts`), and update `docs/features.md` and `README.md`
+    - _Requirements: 22.1, 22.2, 22.3, 22.4_
+
 ## Notes
 
 - Tasks marked with `*` are optional (property/unit/integration test tasks) and can be skipped
@@ -425,7 +433,8 @@ small, independently testable wave: a repo method, a route, and its tests.
     { "id": 11, "tasks": ["23.2", "23.3"] },
     { "id": 12, "tasks": ["23.4"] },
     { "id": 13, "tasks": ["24.1"] },
-    { "id": 14, "tasks": ["25.1", "25.2", "25.3"] }
+    { "id": 14, "tasks": ["25.1", "25.2", "25.3"] },
+    { "id": 15, "tasks": ["26.1", "26.2", "26.3"] }
   ]
 }
 ```

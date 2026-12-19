@@ -30,20 +30,13 @@ export function registerToChar(db: World['db']): void {
 }
 
 /**
- * pg-mem cannot plan the six correlated per-user count subselects of the lookup query (they read activity tables
- * these tests do not seed); they are replaced by a constant. It also returns a scalar sub-select in the select list
- * as a one-element array where Postgres returns the scalar, so such values are unwrapped. The deletion columns and
- * the tombstone filter under test run exactly as the repo sends them.
+ * pg-mem returns scalar sub-selects in a SELECT list (used by `getGrowthTotals`) as a one-element array where
+ * Postgres returns the scalar, so such values are unwrapped. Every query runs exactly as the repo sends it.
  */
 export function adminPoolShim(pool: World['pool']): DbPool {
-  const fix = (text: string): string =>
-    text.replace(
-      /\(SELECT COUNT\([\s\S]*?\) AS (completion_count|rating_count|note_count|friend_count|trip_count|active_session_count)/g,
-      '0 AS $1',
-    );
   return {
     async query(text: string, params?: unknown[]) {
-      const res = await pool.query(fix(text), params);
+      const res = await pool.query(text, params);
       for (const row of res.rows as Record<string, unknown>[]) {
         for (const [k, v] of Object.entries(row)) {
           if (Array.isArray(v) && v.length <= 1) row[k] = v[0] ?? null;

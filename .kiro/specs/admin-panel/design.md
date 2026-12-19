@@ -255,8 +255,11 @@ export interface AdminRepo {
   getRecentPushDeliveries(limit: number): Promise<readonly PushDeliveryRow[]>;
   getPushDeliveryCounts(sinceHours: number): Promise<PushDeliveryCounts>;
 
-  // Requirement 11 — User lookup
+  // Requirement 11 & 22 — User directory, lookup, and enriched detail
+  listUsers(query?: AdminUserDirectoryQuery): Promise<AdminUserDirectoryPage>;
   findUserByEmail(email: string): Promise<AdminUserSummary | null>;
+  findUserById(userId: string): Promise<AdminUserSummary | null>;
+  getUserLockout(userId: string): Promise<LockoutRow | null>;
   revokeAllSessions(userId: string): Promise<number>; // returns count revoked
 
   // Requirement 13 — Growth
@@ -676,4 +679,14 @@ The section displays:
 3. Moderation Trigger_Actions with CSRF same-origin enforcement: `approve` (delegates to `PhotoService.operatorApprove`), `restore` (admin repo), `remove` (reports repo, upholds reports and records strike), `dismiss-reports` (admin repo), and `ban-uploader` (reports repo).
 
 **Correctness Note:** Mutating photo actions enforce same-origin validation (`isSameOriginRequest`), returning `403` with no state modification when cross-origin headers are detected.
+
+### User Directory & Enriched User Detail (Requirement 22)
+
+Pure query, classification, and pagination helpers live in `apps/api/src/services/admin/userDirectory.ts` (`parseUserDirectoryQuery`, `deriveOnboardingStatus`, `computePagination`, `buildDirectoryHref`, `escapeLikePattern`), while `AdminRepo` adds `listUsers`, `findUserById`, and `getUserLockout` alongside an enriched `AdminUserSummary` returned by both `findUserByEmail` and `findUserById`.
+
+### Property 13: User directory query normalization, onboarding classification, pagination bounds, and tombstone exclusion
+
+*For any* raw query parameter object, `parseUserDirectoryQuery` SHALL produce a valid `filter` in `['all', 'active', 'deleting', 'flagged', 'dormant']`, a valid `sort` in `['newest', 'last_active', 'completions']`, a trimmed `search` of at most 200 characters, and positive bounded `page`/`pageSize`, while `buildDirectoryHref` SHALL preserve non-default parameters and NEVER emit the substring `purge`. *For any* nullable onboarding timestamps `(completedAt, skippedAt, grandfatheredAt)`, `deriveOnboardingStatus` SHALL classify with deterministic precedence `completed > skipped > grandfathered > incomplete`. *For any* non-negative `total`, positive `page`, and positive `pageSize`, `computePagination` SHALL satisfy `totalPages >= 1`, `offset === (page - 1) * pageSize`, `hasPrev === (page > 1)`, and `hasNext === (page < totalPages)`. Across `listUsers`, `findUserByEmail`, and `findUserById`, rows with `deletion_state = 'tombstone'` SHALL never be returned.
+
+**Validates: Requirements 22.1, 22.2, 22.3, 22.4**
 

@@ -10,15 +10,18 @@
  *   - Property 8: Session revoke is scoped to exactly the target user's un-revoked sessions
  */
 
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import RedisMock from 'ioredis-mock';
 import fc from 'fast-check';
+import { createWorld } from '../../accountDeletion/__tests__/visibility.harness.js';
 import {
   createAdminRepo,
   formatBytes,
   NEON_FREE_TIER_BYTES,
   UPSTASH_FREE_TIER_DAILY_COMMANDS,
 } from '../repo.js';
+import { adminPoolShim, registerToChar } from './pgMemAdmin.js';
 
 // ---------------------------------------------------------------------------
 // Fake pool implementation
@@ -442,54 +445,59 @@ describe('AdminRepo - Push Deliveries (Requirement 10)', () => {
 
 describe('AdminRepo - User Lookup & Session Revocation (Requirement 11, Properties 7 & 8)', () => {
   // Feature: admin-panel, Property 7: User lookup is case-insensitive and non-probing on miss
-  it('Property 7: findUserByEmail is case-insensitive and returns null on miss', async () => {
+  it('Property 7: findUserByEmail is case-insensitive, returns real counts, and returns null on miss (pg-mem)', async () => {
+    const w = await createWorld();
+    registerToChar(w.db);
+    const repo = createAdminRepo(adminPoolShim(w.pool), new RedisMock() as never);
+    const exp = await w.seeder.insertRow('experiences');
+    let counter = 0;
+
     await fc.assert(
       fc.asyncProperty(
-        fc.string({ minLength: 3, maxLength: 10 }).map((s) => `${s.replace(/[^a-zA-Z]/g, 'a')}@test.com`),
-        async (email) => {
-          const userDb: Record<string, any> = {
-            id: 'uuid-1234',
-            email: email.toLowerCase(),
-            created_at: '2026-01-01T00:00:00Z',
-            display_name: 'Test Guest',
-            completion_count: '5',
-            rating_count: '3',
-            note_count: '2',
-            friend_count: '1',
-            trip_count: '2',
-            active_session_count: '1',
-          };
+        fc.stringMatching(/^[a-z]{3,10}$/),
+        fc.boolean(),
+        async (localPart, mixedCase) => {
+          counter += 1;
+          const userId = randomUUID();
+          const baseEmail = `${localPart}${counter}@test.com`;
+          const storedEmail = mixedCase
+            ? `${baseEmail.slice(0, 2).toUpperCase()}${baseEmail.slice(2)}`
+            : baseEmail;
 
-          const pool = createFakePool((text, params) => {
-            if (text.includes('FROM users u') && text.includes('lower(u.email) = lower($1)')) {
-              const queriedEmail = String(params[0]).toLowerCase();
-              if (queriedEmail === email.toLowerCase()) {
-                return [userDb];
-              }
-              return [];
-            }
-            if (text.includes('FROM push_registrations')) {
-              return [{ id: 'reg-1', status: 'active', updated_at: '2026-01-02T00:00:00Z' }];
-            }
-            return [];
+          await w.seeder.insertRow('users', {
+            id: userId,
+            email: storedEmail,
+            password_hash: 'hash-prop7',
           });
+          await w.seeder.insertRow('profiles', {
+            user_id: userId,
+            display_name: 'Test Guest',
+          });
+          await w.seeder.insertRow('completions', { user_id: userId, experience_id: exp.id });
+          await w.seeder.insertRow('ratings', { user_id: userId, experience_id: exp.id, value: 8 });
 
-          const redis = new RedisMock();
-          const repo = createAdminRepo(pool as never, redis as never);
+          try {
+            // 1. Exact stored casing match with real DB counts
+            const resExact = await repo.findUserByEmail(storedEmail);
+            expect(resExact).not.toBeNull();
+            expect(resExact?.id).toBe(userId);
+            expect(resExact?.displayName).toBe('Test Guest');
+            expect(resExact?.completionCount).toBe(1);
+            expect(resExact?.ratingCount).toBe(1);
+            expect(resExact?.noteCount).toBe(0);
 
-          // 1. Exact match
-          const resExact = await repo.findUserByEmail(email);
-          expect(resExact).not.toBeNull();
-          expect(resExact?.id).toBe(userDb.id);
+            // 2. Uppercase and lowercase matches resolve to the same row
+            const resUpper = await repo.findUserByEmail(baseEmail.toUpperCase());
+            expect(resUpper?.id).toBe(userId);
+            const resLower = await repo.findUserByEmail(baseEmail.toLowerCase());
+            expect(resLower?.id).toBe(userId);
 
-          // 2. Upper case match
-          const resUpper = await repo.findUserByEmail(email.toUpperCase());
-          expect(resUpper).not.toBeNull();
-          expect(resUpper?.id).toBe(userDb.id);
-
-          // 3. Complete miss
-          const resMiss = await repo.findUserByEmail(`nonexistent_${email}`);
-          expect(resMiss).toBeNull();
+            // 3. Complete miss returns null
+            const resMiss = await repo.findUserByEmail(`nonexistent_${baseEmail}`);
+            expect(resMiss).toBeNull();
+          } finally {
+            await w.pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
+          }
         },
       ),
       { numRuns: 100 },

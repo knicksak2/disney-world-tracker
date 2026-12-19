@@ -172,6 +172,31 @@ describe('Admin Panel Routes - Comprehensive Integration Suite', () => {
         error: 5,
       }),
       prunePushDeliveryLog: async () => 0,
+      listUsers: async () => ({
+        rows: [
+          {
+            id: 'user-1234',
+            email: 'found@example.com',
+            displayName: 'Disney Fan',
+            createdAt: '2026-01-01T00:00:00Z',
+            lastActiveAt: '2026-01-05T12:00:00Z',
+            deletionState: 'active' as const,
+            purgeAttempts: 0,
+            onboardingStatus: 'completed' as const,
+            onboardingIntent: 'plan',
+            completionCount: 15,
+            foodLogCount: 6,
+            tripCount: 2,
+            photoUploadStrikes: 0,
+            isPhotoBanned: false,
+            isMickeyBanned: false,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 50,
+        totalPages: 1,
+      }),
       findUserByEmail: async (email) =>
         email.toLowerCase() === 'found@example.com'
           ? {
@@ -179,20 +204,100 @@ describe('Admin Panel Routes - Comprehensive Integration Suite', () => {
               email: 'found@example.com',
               createdAt: '2026-01-01T00:00:00Z',
               displayName: 'Disney Fan',
+              lastActiveAt: '2026-01-05T12:00:00Z',
               deletionState: 'active' as const,
               deletionRequestedAt: null,
               scheduledPurgeAt: null,
               purgeStage: 0,
               purgeAttempts: 0,
+              onboarding: {
+                status: 'completed' as const,
+                initialIntent: 'plan',
+                selectedPark: 'Magic Kingdom',
+                completedAt: '2026-01-01T01:00:00Z',
+                skippedAt: null,
+                grandfatheredAt: null,
+              },
               completionCount: 15,
               ratingCount: 12,
               noteCount: 4,
               friendCount: 3,
               tripCount: 2,
               activeSessionCount: 1,
+              foodLogCount: 6,
+              pinsUnlockedCount: 5,
+              pinsClaimedCount: 4,
+              photoCount: 2,
+              mickeysFoundCount: 3,
+              mickeysSubmittedCount: 1,
+              customListCount: 2,
+              favoriteCount: 7,
+              moderation: {
+                photoUploadStrikes: 0,
+                lastPhotoStrikeAt: null,
+                isPhotoBanned: false,
+                photoBanReason: null,
+                photoBannedAt: null,
+                isMickeyBanned: false,
+                mickeyBanReason: null,
+                mickeyBannedAt: null,
+                blockingCount: 0,
+                blockedByCount: 0,
+              },
               recentPushRegistrations: [{ id: 'reg-1', status: 'active', updatedAt: '2026-01-02T00:00:00Z' }],
             }
           : null,
+      findUserById: async (userId) =>
+        userId === 'user-1234'
+          ? {
+              id: 'user-1234',
+              email: 'found@example.com',
+              createdAt: '2026-01-01T00:00:00Z',
+              displayName: 'Disney Fan',
+              lastActiveAt: '2026-01-05T12:00:00Z',
+              deletionState: 'active' as const,
+              deletionRequestedAt: null,
+              scheduledPurgeAt: null,
+              purgeStage: 0,
+              purgeAttempts: 0,
+              onboarding: {
+                status: 'completed' as const,
+                initialIntent: 'plan',
+                selectedPark: 'Magic Kingdom',
+                completedAt: '2026-01-01T01:00:00Z',
+                skippedAt: null,
+                grandfatheredAt: null,
+              },
+              completionCount: 15,
+              ratingCount: 12,
+              noteCount: 4,
+              friendCount: 3,
+              tripCount: 2,
+              activeSessionCount: 1,
+              foodLogCount: 6,
+              pinsUnlockedCount: 5,
+              pinsClaimedCount: 4,
+              photoCount: 2,
+              mickeysFoundCount: 3,
+              mickeysSubmittedCount: 1,
+              customListCount: 2,
+              favoriteCount: 7,
+              moderation: {
+                photoUploadStrikes: 0,
+                lastPhotoStrikeAt: null,
+                isPhotoBanned: false,
+                photoBanReason: null,
+                photoBannedAt: null,
+                isMickeyBanned: false,
+                mickeyBanReason: null,
+                mickeyBannedAt: null,
+                blockingCount: 0,
+                blockedByCount: 0,
+              },
+              recentPushRegistrations: [{ id: 'reg-1', status: 'active', updatedAt: '2026-01-02T00:00:00Z' }],
+            }
+          : null,
+      getUserLockout: async () => null,
       revokeAllSessions: async (userId) => (userId === 'user-1234' ? 2 : 0),
       userExists: async (userId) => userId === 'user-1234',
       getGrowthTotals: async () => ({
@@ -619,7 +724,7 @@ describe('Admin Panel Routes - Comprehensive Integration Suite', () => {
   // ---------------------------------------------------------------------------
   // Requirement 11: User Lookup & Support
   // ---------------------------------------------------------------------------
-  it('GET /admin/users - renders search form, user details on hit, and not-found on miss', async () => {
+  it('GET /admin/users - renders user directory, user details on email hit, and not-found on email miss', async () => {
     const app = buildApp();
     const blank = await app.inject({
       method: 'GET',
@@ -627,7 +732,9 @@ describe('Admin Panel Routes - Comprehensive Integration Suite', () => {
       headers: { authorization: validAuthHeader },
     });
     expect(blank.statusCode).toBe(200);
-    expect(blank.body).toContain('Lookup User by Email');
+    expect(blank.body).toContain('Search & Filter Users');
+    expect(blank.body).toContain('found@example.com');
+    expect(blank.body).toContain('/admin/users/user-1234');
 
     const hit = await app.inject({
       method: 'GET',

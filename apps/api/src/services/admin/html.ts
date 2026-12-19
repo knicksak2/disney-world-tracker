@@ -1519,7 +1519,7 @@ export function renderPage(title: string, bodyHtml: string, currentPath?: string
             <div class="dropdown-group-title">User Operations</div>
             <a href="/admin/pins" class="dropdown-item ${activePath.startsWith('/admin/pins') ? 'active' : ''}">🏅 Pins & Achievements</a>
             <a href="/admin/mickeys" class="dropdown-item ${activePath.startsWith('/admin/mickeys') ? 'active' : ''}">🐭 Hidden Mickeys</a>
-            <a href="/admin/users" class="dropdown-item ${activePath === '/admin/users' ? 'active' : ''}">👤 User & Support Lookup</a>
+            <a href="/admin/users" class="dropdown-item ${activePath.startsWith('/admin/users') ? 'active' : ''}">👤 Users & Support</a>
             <a href="/admin/accounts/lockouts" class="dropdown-item ${activePath === '/admin/accounts/lockouts' ? 'active' : ''}">🔒 Account Lockouts</a>
             <a href="/admin/growth" class="dropdown-item ${activePath === '/admin/growth' ? 'active' : ''}">📈 Growth & Activity</a>
           </div>

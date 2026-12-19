@@ -32,7 +32,7 @@ export function rosterHits(text: string, fileName = 'fixture.ts'): number {
 export const ROSTER_ALLOWLIST: readonly RosterAllowEntry[] = [
   { file: 'composeServices.ts', hits: 1, reason: "The trip-share port's isMember checks the caller's own membership." },
   { file: 'services/accountDeletion/repo.ts', hits: 3, reason: 'The feature itself: listTripsOf, resolveTrip and membership removal act on one account.' },
-  { file: 'services/admin/repo.ts', hits: 1, reason: 'Admin is not another user (R5.7): the lookup counts the account\'s own trips.' },
+  { file: 'services/admin/repo.ts', hits: 3, reason: 'Admin is not another user (R5.7, admin-panel R22): user detail and directory count each non-tombstone account\'s own trips.' },
   { file: 'services/experienceLists/repo.ts', hits: 2, reason: 'Caller-scoped joins deciding whether the caller shares a trip with an attached list; no other member is returned.' },
   { file: 'services/foodLists/repo.ts', hits: 5, reason: 'Caller-scoped joins deciding whether the caller shares a trip with an attached list; no other member is returned.' },
   { file: 'services/photos/reportsRepo.ts', hits: 1, reason: 'The member-scoped open-report count (countOpenDistinct, R11.10) returns a number, never an identity.' },

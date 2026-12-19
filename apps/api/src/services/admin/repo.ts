@@ -17,6 +17,23 @@ import {
   type PinSetHealthRow,
 } from '../pins/evaluator.js';
 import { toEvalExperience, type ExperienceRow } from '../pins/repo.js';
+import {
+  USER_DIRECTORY_PAGE_SIZE,
+  computePagination,
+  deriveOnboardingStatus,
+  escapeLikePattern,
+  parseUserDirectoryQuery,
+  type AdminOnboardingStatus,
+  type AdminUserDirectoryFilter,
+  type AdminUserDirectorySort,
+} from './userDirectory.js';
+
+export {
+  USER_DIRECTORY_PAGE_SIZE,
+  type AdminOnboardingStatus,
+  type AdminUserDirectoryFilter,
+  type AdminUserDirectorySort,
+};
 
 // ---------------------------------------------------------------------------
 // Configuration & Constants (from design.md)
@@ -180,11 +197,68 @@ export interface PushDeliveryCounts {
 /** A tombstone is never returned to admin (account-deletion R5.7). */
 export type AdminDeletionState = 'active' | 'pending_deletion' | 'purging';
 
+export interface AdminUserOnboarding {
+  readonly status: AdminOnboardingStatus;
+  readonly initialIntent: string | null;
+  readonly selectedPark: string | null;
+  readonly completedAt: string | null;
+  readonly skippedAt: string | null;
+  readonly grandfatheredAt: string | null;
+}
+
+export interface AdminUserModeration {
+  readonly photoUploadStrikes: number;
+  readonly lastPhotoStrikeAt: string | null;
+  readonly isPhotoBanned: boolean;
+  readonly photoBanReason: string | null;
+  readonly photoBannedAt: string | null;
+  readonly isMickeyBanned: boolean;
+  readonly mickeyBanReason: string | null;
+  readonly mickeyBannedAt: string | null;
+  readonly blockingCount: number;
+  readonly blockedByCount: number;
+}
+
+export interface AdminUserDirectoryQuery {
+  readonly search?: string;
+  readonly filter?: AdminUserDirectoryFilter;
+  readonly sort?: AdminUserDirectorySort;
+  readonly page?: number;
+  readonly pageSize?: number;
+}
+
+export interface AdminUserDirectoryRow {
+  readonly id: string;
+  readonly email: string;
+  readonly displayName: string | null;
+  readonly createdAt: string;
+  readonly lastActiveAt: string | null;
+  readonly deletionState: AdminDeletionState;
+  readonly purgeAttempts: number;
+  readonly onboardingStatus: AdminOnboardingStatus;
+  readonly onboardingIntent: string | null;
+  readonly completionCount: number;
+  readonly foodLogCount: number;
+  readonly tripCount: number;
+  readonly photoUploadStrikes: number;
+  readonly isPhotoBanned: boolean;
+  readonly isMickeyBanned: boolean;
+}
+
+export interface AdminUserDirectoryPage {
+  readonly rows: readonly AdminUserDirectoryRow[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly totalPages: number;
+}
+
 export interface AdminUserSummary {
   readonly id: string;
   readonly email: string;
   readonly createdAt: string;
   readonly displayName: string | null;
+  readonly lastActiveAt: string | null;
   /** Lifecycle state of the account; admin sees a pending account with its status (R5.7). */
   readonly deletionState: AdminDeletionState;
   /** ISO-8601 UTC; non-null iff `deletionState` is not `active`. */
@@ -195,12 +269,22 @@ export interface AdminUserSummary {
   readonly purgeStage: number;
   /** `users.purge_attempts`; above zero means the purge is failing (R8.12). */
   readonly purgeAttempts: number;
+  readonly onboarding: AdminUserOnboarding;
   readonly completionCount: number;
   readonly ratingCount: number;
   readonly noteCount: number;
   readonly friendCount: number;
   readonly tripCount: number;
   readonly activeSessionCount: number;
+  readonly foodLogCount: number;
+  readonly pinsUnlockedCount: number;
+  readonly pinsClaimedCount: number;
+  readonly photoCount: number;
+  readonly mickeysFoundCount: number;
+  readonly mickeysSubmittedCount: number;
+  readonly customListCount: number;
+  readonly favoriteCount: number;
+  readonly moderation: AdminUserModeration;
   readonly recentPushRegistrations: readonly {
     readonly id: string;
     readonly status: string;
@@ -252,6 +336,211 @@ export function formatBytes(bytes: number): string {
   if (mb < 1024) return `${mb.toFixed(2)} MB`;
   const gb = mb / 1024;
   return `${gb.toFixed(2)} GB`;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+interface AdminUserBaseRow {
+  readonly id: string;
+  readonly email: string;
+  readonly created_at: string;
+  readonly display_name: string | null;
+  readonly deletion_state: AdminDeletionState;
+  readonly deletion_requested_at: string | null;
+  readonly scheduled_purge_at: string | null;
+  readonly purge_stage: number | string;
+  readonly purge_attempts: number | string;
+  readonly onboarding_initial_intent: string | null;
+  readonly onboarding_selected_park: string | null;
+  readonly onboarding_completed_at: string | null;
+  readonly onboarding_skipped_at: string | null;
+  readonly onboarding_grandfathered_at: string | null;
+  readonly photo_upload_strikes: number | string | null;
+  readonly last_photo_strike_at: string | null;
+  readonly is_photo_banned: boolean;
+  readonly photo_ban_reason: string | null;
+  readonly photo_banned_at: string | null;
+  readonly is_mickey_banned: boolean;
+  readonly mickey_ban_reason: string | null;
+  readonly mickey_banned_at: string | null;
+}
+
+const ADMIN_USER_BASE_SELECT = `
+  SELECT
+    u.id,
+    u.email,
+    to_char(u.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+    p.display_name,
+    u.deletion_state,
+    to_char(u.deletion_requested_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS deletion_requested_at,
+    to_char(u.scheduled_purge_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS scheduled_purge_at,
+    u.purge_stage,
+    u.purge_attempts,
+    o.initial_intent AS onboarding_initial_intent,
+    o.selected_park AS onboarding_selected_park,
+    to_char(o.completed_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS onboarding_completed_at,
+    to_char(o.skipped_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS onboarding_skipped_at,
+    to_char(o.grandfathered_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS onboarding_grandfathered_at,
+    COALESCE(pus.upheld_count, 0)::int AS photo_upload_strikes,
+    to_char(pus.last_upheld_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_photo_strike_at,
+    (pub.user_id IS NOT NULL) AS is_photo_banned,
+    pub.reason AS photo_ban_reason,
+    to_char(pub.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS photo_banned_at,
+    (msb.user_id IS NOT NULL) AS is_mickey_banned,
+    msb.reason AS mickey_ban_reason,
+    to_char(msb.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS mickey_banned_at
+  FROM users u
+  LEFT JOIN profiles p ON p.user_id = u.id
+  LEFT JOIN user_onboarding o ON o.user_id = u.id
+  LEFT JOIN photo_upload_strikes pus ON pus.user_id = u.id
+  LEFT JOIN photo_upload_bans pub ON pub.user_id = u.id
+  LEFT JOIN mickey_submission_bans msb ON msb.user_id = u.id
+`;
+
+interface AdminUserStatsRow {
+  readonly completion_count: number | string;
+  readonly rating_count: number | string;
+  readonly note_count: number | string;
+  readonly friend_count: number | string;
+  readonly active_session_count: number | string;
+  readonly last_active_at: string | null;
+  readonly food_log_count: number | string;
+  readonly pins_unlocked_count: number | string;
+  readonly pins_claimed_count: number | string;
+  readonly photo_count: number | string;
+  readonly mickeys_found_count: number | string;
+  readonly mickeys_submitted_count: number | string;
+  readonly food_list_count: number | string;
+  readonly experience_list_count: number | string;
+  readonly favorite_count: number | string;
+  readonly blocking_count: number | string;
+  readonly blocked_by_count: number | string;
+}
+
+async function hydrateUserSummary(
+  pool: DbPool,
+  row: AdminUserBaseRow,
+): Promise<AdminUserSummary> {
+  const userId = row.id;
+
+  const [statsRes, tripsRes, pushRes] = await Promise.all([
+    pool.query<AdminUserStatsRow>(`
+      SELECT
+        comp.completion_count,
+        rat.rating_count,
+        nt.note_count,
+        fr.friend_count,
+        sess_act.active_session_count,
+        sess_last.last_active_at,
+        food.food_log_count,
+        pins.pins_unlocked_count,
+        pins.pins_claimed_count,
+        ph.photo_count,
+        mp.mickeys_found_count,
+        hm.mickeys_submitted_count,
+        fl.food_list_count,
+        el.experience_list_count,
+        fav.favorite_count,
+        blk_out.blocking_count,
+        blk_in.blocked_by_count
+      FROM (SELECT COUNT(*)::int AS completion_count FROM completions WHERE user_id = $1) comp
+      INNER JOIN (SELECT COUNT(*)::int AS rating_count FROM ratings WHERE user_id = $1) rat ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS note_count FROM notes WHERE user_id = $1) nt ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS friend_count FROM friendships WHERE user_lo_id = $1 OR user_hi_id = $1) fr ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS active_session_count FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND absolute_expires_at > now()) sess_act ON TRUE
+      INNER JOIN (SELECT to_char(MAX(last_seen_at), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_active_at FROM sessions WHERE user_id = $1) sess_last ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS food_log_count FROM food_item_logs WHERE user_id = $1) food ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS pins_unlocked_count, COUNT(claimed_at)::int AS pins_claimed_count FROM user_pins WHERE user_id = $1) pins ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS photo_count FROM photos WHERE owner_id = $1 AND status <> 'deleted') ph ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS mickeys_found_count FROM mickey_progress WHERE user_id = $1 AND found_at IS NOT NULL) mp ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS mickeys_submitted_count FROM hidden_mickeys WHERE submitter_id = $1) hm ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS food_list_count FROM food_lists WHERE owner_id = $1) fl ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS experience_list_count FROM experience_lists WHERE owner_id = $1) el ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS favorite_count FROM experience_favorites WHERE user_id = $1) fav ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS blocking_count FROM user_blocks WHERE blocker_id = $1) blk_out ON TRUE
+      INNER JOIN (SELECT COUNT(*)::int AS blocked_by_count FROM user_blocks WHERE blocked_id = $1) blk_in ON TRUE
+    `, [userId]),
+    pool.query<{ trip_id: string }>(`
+      SELECT id AS trip_id FROM trips WHERE creator_id = $1
+      UNION
+      SELECT trip_id FROM trip_memberships WHERE user_id = $1
+    `, [userId]),
+    pool.query<{
+      id: string;
+      status: string;
+      updated_at: string;
+    }>(`
+      SELECT
+        id,
+        status,
+        to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+      FROM push_registrations
+      WHERE user_id = $1
+      ORDER BY updated_at DESC
+      LIMIT 5
+    `, [userId]),
+  ]);
+
+  const stats = statsRes.rows[0]!;
+  const onboardingCompletedAt = row.onboarding_completed_at ?? null;
+  const onboardingSkippedAt = row.onboarding_skipped_at ?? null;
+  const onboardingGrandfatheredAt = row.onboarding_grandfathered_at ?? null;
+
+  return {
+    id: row.id,
+    email: row.email,
+    createdAt: row.created_at,
+    displayName: row.display_name ?? null,
+    lastActiveAt: stats.last_active_at ?? null,
+    deletionState: row.deletion_state,
+    deletionRequestedAt: row.deletion_requested_at ?? null,
+    scheduledPurgeAt: row.scheduled_purge_at ?? null,
+    purgeStage: Number(row.purge_stage),
+    purgeAttempts: Number(row.purge_attempts),
+    onboarding: {
+      status: deriveOnboardingStatus({
+        completedAt: onboardingCompletedAt,
+        skippedAt: onboardingSkippedAt,
+        grandfatheredAt: onboardingGrandfatheredAt,
+      }),
+      initialIntent: row.onboarding_initial_intent ?? null,
+      selectedPark: row.onboarding_selected_park ?? null,
+      completedAt: onboardingCompletedAt,
+      skippedAt: onboardingSkippedAt,
+      grandfatheredAt: onboardingGrandfatheredAt,
+    },
+    completionCount: Number(stats.completion_count),
+    ratingCount: Number(stats.rating_count),
+    noteCount: Number(stats.note_count),
+    friendCount: Number(stats.friend_count),
+    tripCount: tripsRes.rows.length,
+    activeSessionCount: Number(stats.active_session_count),
+    foodLogCount: Number(stats.food_log_count),
+    pinsUnlockedCount: Number(stats.pins_unlocked_count),
+    pinsClaimedCount: Number(stats.pins_claimed_count),
+    photoCount: Number(stats.photo_count),
+    mickeysFoundCount: Number(stats.mickeys_found_count),
+    mickeysSubmittedCount: Number(stats.mickeys_submitted_count),
+    customListCount: Number(stats.food_list_count) + Number(stats.experience_list_count),
+    favoriteCount: Number(stats.favorite_count),
+    moderation: {
+      photoUploadStrikes: Number(row.photo_upload_strikes ?? 0),
+      lastPhotoStrikeAt: row.last_photo_strike_at ?? null,
+      isPhotoBanned: Boolean(row.is_photo_banned),
+      photoBanReason: row.photo_ban_reason ?? null,
+      photoBannedAt: row.photo_banned_at ?? null,
+      isMickeyBanned: Boolean(row.is_mickey_banned),
+      mickeyBanReason: row.mickey_ban_reason ?? null,
+      mickeyBannedAt: row.mickey_banned_at ?? null,
+      blockingCount: Number(stats.blocking_count),
+      blockedByCount: Number(stats.blocked_by_count),
+    },
+    recentPushRegistrations: pushRes.rows.map((p) => ({
+      id: p.id,
+      status: p.status,
+      updatedAt: p.updated_at,
+    })),
+  };
 }
 
 export interface AdminPhotoQueueItem {
@@ -346,8 +635,11 @@ export interface AdminRepo {
   getPushDeliveryCounts(sinceHours?: number): Promise<PushDeliveryCounts>;
   prunePushDeliveryLog(days?: number): Promise<number>;
 
-  // Requirement 11 — User lookup
+  // Requirement 11 & 22 — User directory, lookup, and enriched detail
+  listUsers(query?: AdminUserDirectoryQuery): Promise<AdminUserDirectoryPage>;
   findUserByEmail(email: string): Promise<AdminUserSummary | null>;
+  findUserById(userId: string): Promise<AdminUserSummary | null>;
+  getUserLockout(userId: string): Promise<LockoutRow | null>;
   revokeAllSessions(userId: string): Promise<number>;
   userExists(userId: string): Promise<boolean>;
 
@@ -954,46 +1246,207 @@ export function createAdminRepo(pool: DbPool, redis: Redis): AdminRepo {
       return parseInt(res.rows[0]?.count ?? '0', 10);
     },
 
-    async findUserByEmail(email: string): Promise<AdminUserSummary | null> {
-      const userRes = await pool.query<{
+    async listUsers(query: AdminUserDirectoryQuery = {}): Promise<AdminUserDirectoryPage> {
+      const normalized = parseUserDirectoryQuery({
+        q: query.search ?? '',
+        status: query.filter ?? 'all',
+        sort: query.sort ?? 'newest',
+        page: query.page ?? 1,
+        pageSize: query.pageSize ?? USER_DIRECTORY_PAGE_SIZE,
+      });
+
+      const fromClause = `
+        FROM users u
+        LEFT JOIN profiles p ON p.user_id = u.id
+        LEFT JOIN user_onboarding o ON o.user_id = u.id
+        LEFT JOIN photo_upload_strikes pus ON pus.user_id = u.id
+        LEFT JOIN photo_upload_bans pub ON pub.user_id = u.id
+        LEFT JOIN mickey_submission_bans msb ON msb.user_id = u.id
+        LEFT JOIN (
+          SELECT user_id, MAX(last_seen_at) AS last_active_at
+          FROM sessions
+          GROUP BY user_id
+        ) sess ON sess.user_id = u.id
+        LEFT JOIN (
+          SELECT user_id, COUNT(*)::int AS cnt
+          FROM completions
+          GROUP BY user_id
+        ) comp ON comp.user_id = u.id
+        LEFT JOIN (
+          SELECT user_id, COUNT(*)::int AS cnt
+          FROM food_item_logs
+          GROUP BY user_id
+        ) food ON food.user_id = u.id
+        LEFT JOIN (
+          SELECT creator_id AS user_id, COUNT(*)::int AS cnt
+          FROM trips
+          GROUP BY creator_id
+        ) tc ON tc.user_id = u.id
+        LEFT JOIN (
+          SELECT user_id, COUNT(*)::int AS cnt
+          FROM trip_memberships
+          GROUP BY user_id
+        ) tm ON tm.user_id = u.id
+      `;
+
+      const conditions: string[] = [`u.deletion_state <> 'tombstone'`];
+      const params: unknown[] = [];
+
+      if (normalized.search !== '') {
+        params.push(`%${escapeLikePattern(normalized.search)}%`);
+        const idx = params.length;
+        conditions.push(
+          `(lower(u.email) LIKE lower($${idx}) OR lower(COALESCE(p.display_name, '')) LIKE lower($${idx}))`,
+        );
+      }
+
+      switch (normalized.filter) {
+        case 'active':
+          conditions.push(`u.deletion_state = 'active'`);
+          break;
+        case 'deleting':
+          conditions.push(`u.deletion_state IN ('pending_deletion', 'purging')`);
+          break;
+        case 'flagged':
+          conditions.push(
+            `(COALESCE(pus.upheld_count, 0) > 0 OR pub.user_id IS NOT NULL OR msb.user_id IS NOT NULL OR u.purge_attempts > 0)`,
+          );
+          break;
+        case 'dormant':
+          conditions.push(
+            `(COALESCE(comp.cnt, 0) = 0 AND COALESCE(food.cnt, 0) = 0 AND COALESCE(tc.cnt, 0) = 0 AND COALESCE(tm.cnt, 0) = 0)`,
+          );
+          break;
+        case 'all':
+        default:
+          break;
+      }
+
+      const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+      const countRes = await pool.query<{ total: string | number }>(
+        `SELECT COUNT(*)::int AS total ${fromClause} ${whereClause}`,
+        params,
+      );
+      const total = parseInt(String(countRes.rows[0]?.total ?? '0'), 10);
+      const pagination = computePagination(total, normalized.page, normalized.pageSize);
+
+      let orderClause: string;
+      switch (normalized.sort) {
+        case 'last_active':
+          orderClause = 'ORDER BY sess.last_active_at DESC NULLS LAST, u.created_at DESC, u.id DESC';
+          break;
+        case 'completions':
+          orderClause = 'ORDER BY COALESCE(comp.cnt, 0) DESC, u.created_at DESC, u.id DESC';
+          break;
+        case 'newest':
+        default:
+          orderClause = 'ORDER BY u.created_at DESC, u.id DESC';
+          break;
+      }
+
+      const pageParams = [...params, pagination.pageSize, pagination.offset];
+      const limitIdx = params.length + 1;
+      const offsetIdx = params.length + 2;
+
+      const listRes = await pool.query<{
         id: string;
         email: string;
-        created_at: string;
         display_name: string | null;
+        created_at: string;
+        last_active_at: string | null;
         deletion_state: AdminDeletionState;
-        deletion_requested_at: string | null;
-        scheduled_purge_at: string | null;
-        purge_stage: number | string;
         purge_attempts: number | string;
-        completion_count: string;
-        rating_count: string;
-        note_count: string;
-        friend_count: string;
-        trip_count: string;
-        active_session_count: string;
+        onboarding_completed_at: string | null;
+        onboarding_skipped_at: string | null;
+        onboarding_grandfathered_at: string | null;
+        onboarding_intent: string | null;
+        completion_count: number | string;
+        food_log_count: number | string;
+        photo_upload_strikes: number | string;
+        is_photo_banned: boolean;
+        is_mickey_banned: boolean;
       }>(`
         SELECT
           u.id,
           u.email,
-          to_char(u.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
           p.display_name,
+          to_char(u.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+          to_char(sess.last_active_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_active_at,
           u.deletion_state,
-          to_char(u.deletion_requested_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS deletion_requested_at,
-          to_char(u.scheduled_purge_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS scheduled_purge_at,
-          u.purge_stage,
           u.purge_attempts,
-          (SELECT COUNT(*)::int FROM completions WHERE user_id = u.id) AS completion_count,
-          (SELECT COUNT(*)::int FROM ratings WHERE user_id = u.id) AS rating_count,
-          (SELECT COUNT(*)::int FROM notes WHERE user_id = u.id) AS note_count,
-          (SELECT COUNT(*)::int FROM friendships WHERE user_lo_id = u.id OR user_hi_id = u.id) AS friend_count,
-          (SELECT COUNT(DISTINCT trip_id)::int FROM (
-            SELECT id AS trip_id FROM trips WHERE creator_id = u.id
-            UNION
-            SELECT trip_id FROM trip_memberships WHERE user_id = u.id
-          ) t) AS trip_count,
-          (SELECT COUNT(*)::int FROM sessions WHERE user_id = u.id AND revoked_at IS NULL AND absolute_expires_at > now()) AS active_session_count
-        FROM users u
-        LEFT JOIN profiles p ON p.user_id = u.id
+          to_char(o.completed_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS onboarding_completed_at,
+          to_char(o.skipped_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS onboarding_skipped_at,
+          to_char(o.grandfathered_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS onboarding_grandfathered_at,
+          o.initial_intent AS onboarding_intent,
+          COALESCE(comp.cnt, 0)::int AS completion_count,
+          COALESCE(food.cnt, 0)::int AS food_log_count,
+          COALESCE(pus.upheld_count, 0)::int AS photo_upload_strikes,
+          (pub.user_id IS NOT NULL) AS is_photo_banned,
+          (msb.user_id IS NOT NULL) AS is_mickey_banned
+        ${fromClause}
+        ${whereClause}
+        ${orderClause}
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}
+      `, pageParams);
+
+      const userIds = listRes.rows.map((r) => r.id);
+      const tripSets = new Map<string, Set<string>>();
+      if (userIds.length > 0) {
+        const [createdTripsRes, memberTripsRes] = await Promise.all([
+          pool.query<{ user_id: string; trip_id: string }>(
+            `SELECT creator_id AS user_id, id AS trip_id FROM trips WHERE creator_id = ANY($1::uuid[])`,
+            [userIds],
+          ),
+          pool.query<{ user_id: string; trip_id: string }>(
+            `SELECT user_id, trip_id FROM trip_memberships WHERE user_id = ANY($1::uuid[])`,
+            [userIds],
+          ),
+        ]);
+        for (const r of [...createdTripsRes.rows, ...memberTripsRes.rows]) {
+          let set = tripSets.get(r.user_id);
+          if (!set) {
+            set = new Set<string>();
+            tripSets.set(r.user_id, set);
+          }
+          set.add(r.trip_id);
+        }
+      }
+
+      const rows: AdminUserDirectoryRow[] = listRes.rows.map((r) => ({
+        id: r.id,
+        email: r.email,
+        displayName: r.display_name,
+        createdAt: r.created_at,
+        lastActiveAt: r.last_active_at ?? null,
+        deletionState: r.deletion_state,
+        purgeAttempts: Number(r.purge_attempts ?? 0),
+        onboardingStatus: deriveOnboardingStatus({
+          completedAt: r.onboarding_completed_at ?? null,
+          skippedAt: r.onboarding_skipped_at ?? null,
+          grandfatheredAt: r.onboarding_grandfathered_at ?? null,
+        }),
+        onboardingIntent: r.onboarding_intent ?? null,
+        completionCount: Number(r.completion_count ?? 0),
+        foodLogCount: Number(r.food_log_count ?? 0),
+        tripCount: tripSets.get(r.id)?.size ?? 0,
+        photoUploadStrikes: Number(r.photo_upload_strikes ?? 0),
+        isPhotoBanned: Boolean(r.is_photo_banned),
+        isMickeyBanned: Boolean(r.is_mickey_banned),
+      }));
+
+      return {
+        rows,
+        total: pagination.total,
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+        totalPages: pagination.totalPages,
+      };
+    },
+
+    async findUserByEmail(email: string): Promise<AdminUserSummary | null> {
+      const userRes = await pool.query<AdminUserBaseRow>(`
+        ${ADMIN_USER_BASE_SELECT}
         WHERE lower(u.email) = lower($1)
           AND u.deletion_state <> 'tombstone'
       `, [email]);
@@ -1002,45 +1455,43 @@ export function createAdminRepo(pool: DbPool, redis: Redis): AdminRepo {
         return null;
       }
 
-      const row = userRes.rows[0]!;
+      return hydrateUserSummary(pool, userRes.rows[0]!);
+    },
 
-      const pushRes = await pool.query<{
-        id: string;
-        status: string;
-        updated_at: string;
-      }>(`
-        SELECT
-          id,
-          status,
-          to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
-        FROM push_registrations
-        WHERE user_id = $1
-        ORDER BY updated_at DESC
-        LIMIT 5
-      `, [row.id]);
+    async findUserById(userId: string): Promise<AdminUserSummary | null> {
+      if (!UUID_PATTERN.test(userId)) {
+        return null;
+      }
+      const userRes = await pool.query<AdminUserBaseRow>(`
+        ${ADMIN_USER_BASE_SELECT}
+        WHERE u.id = $1
+          AND u.deletion_state <> 'tombstone'
+      `, [userId]);
 
-      return {
-        id: row.id,
-        email: row.email,
-        createdAt: row.created_at,
-        displayName: row.display_name,
-        deletionState: row.deletion_state,
-        deletionRequestedAt: row.deletion_requested_at,
-        scheduledPurgeAt: row.scheduled_purge_at,
-        purgeStage: Number(row.purge_stage),
-        purgeAttempts: Number(row.purge_attempts),
-        completionCount: parseInt(row.completion_count, 10),
-        ratingCount: parseInt(row.rating_count, 10),
-        noteCount: parseInt(row.note_count, 10),
-        friendCount: parseInt(row.friend_count, 10),
-        tripCount: parseInt(row.trip_count, 10),
-        activeSessionCount: parseInt(row.active_session_count, 10),
-        recentPushRegistrations: pushRes.rows.map((p) => ({
-          id: p.id,
-          status: p.status,
-          updatedAt: p.updated_at,
-        })),
-      };
+      if (userRes.rows.length === 0) {
+        return null;
+      }
+
+      return hydrateUserSummary(pool, userRes.rows[0]!);
+    },
+
+    async getUserLockout(userId: string): Promise<LockoutRow | null> {
+      try {
+        const pttl = await redis.pttl(`locked:${userId}`);
+        if (pttl <= 0) {
+          return null;
+        }
+        const failedAttempts = await redis.zcard(`lockout:${userId}`);
+        return {
+          userId,
+          email: null,
+          failedAttempts,
+          lockedUntilMs: Date.now() + pttl,
+          isPermanent: false,
+        };
+      } catch {
+        return null;
+      }
     },
 
     async revokeAllSessions(userId: string): Promise<number> {

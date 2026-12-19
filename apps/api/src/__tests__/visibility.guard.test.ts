@@ -51,8 +51,8 @@ export const ALLOWLIST: readonly AllowlistEntry[] = [
   },
   {
     file: 'services/admin/repo.ts',
-    reason: 'Admin is not another user (R5.7): it sees a pending account with its status and excludes tombstones explicitly.',
-    hits: 5,
+    reason: 'Admin is not another user (R5.7, admin-panel R22): user directory, lookup/detail, lockouts, and growth read pending/purging accounts and exclude tombstones explicitly.',
+    hits: 7,
   },
   {
     file: 'services/auth/routes.ts',

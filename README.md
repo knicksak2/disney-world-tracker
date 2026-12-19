@@ -421,7 +421,7 @@ An internal, server-rendered operator dashboard lives in the API itself under `/
 **Sections** (reached from the `/admin` navigation):
 
 - *Operations and health:* Catalog & Disney Sync, Disney Transport & Limits, Sampling Pass Health, Forecast Accuracy (park and per-Experience), Model Internals & Baselines, Derived Stats Health, Infrastructure Budget (Postgres size, Upstash command budget), Push Delivery Visibility, System Configuration (non-secret resolved values), and Growth & Activity.
-- *Users and support:* User & Support Lookup (including a per-user pin diagnostic) and Account Lockouts.
+- *Users and support:* Users & Support (paginated user directory, search/filters, enriched account detail, and per-user pin diagnostic) and Account Lockouts.
 - *Content and moderation:* Pins & Achievements (with a visual catalogue), Hidden Mickeys (operator queue and full directory), Photos (moderation queue), User Feedback, Dining Plan data, and Ticket Prices.
 
 **Read vs. write.** The health and lookup pages are read-only. Pages that manage content have write actions, each of which calls existing code: run a catalog sync (`POST /admin/catalog/sync`, refused with `409` while a sync lock is held), unlock a locked-out account, revoke a user's sessions, re-reconcile pins, moderate photos, set feedback status or delete feedback, review, ban or retire Hidden Mickeys, edit and seed Dining Plan prices and locations, and refresh, block or diagnose ticket-price sources.

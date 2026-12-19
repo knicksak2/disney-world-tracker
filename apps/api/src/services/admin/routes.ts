@@ -11,10 +11,23 @@ import type { AppConfig } from '../../config.js';
 import { escapeHtml, flagged, localTime, renderPage, table, explainerBanner, progressBar } from './html.js';
 import {
   type AdminRepo,
+  type AdminUserSummary,
+  type LockoutRow,
   SAMPLING_HEALTH_STALE_MINUTES,
   NEON_FREE_TIER_BYTES,
   UPSTASH_FREE_TIER_DAILY_COMMANDS,
 } from './repo.js';
+import { isSameOriginRequest } from './sameOrigin.js';
+import {
+  USER_DIRECTORY_FILTERS,
+  USER_DIRECTORY_SORTS,
+  buildDirectoryHref,
+  computePagination,
+  parseUserDirectoryQuery,
+  type AdminOnboardingStatus,
+  type AdminUserDirectoryFilter,
+  type AdminUserDirectorySort,
+} from './userDirectory.js';
 import type { CatalogRepo } from '../catalog/repo.js';
 import type { IntelligenceRepo } from '../intelligence/IntelligenceRepo.js';
 import type { PinRepo } from '../pins/repo.js';
@@ -175,8 +188,8 @@ export const ADMIN_SECTIONS: readonly AdminSectionLink[] = [
   },
   {
     path: '/admin/users',
-    title: 'User & Support Lookup',
-    description: 'Case-insensitive user search by email, activity totals, and session revocation.',
+    title: 'Users & Support',
+    description: 'Paginated user directory with search, status filters, onboarding/activity pulse, account detail, and session revocation.',
     category: 'User Operations & Security',
     icon: '👤',
     badge: 'Customer Support',
@@ -1624,139 +1637,453 @@ export function adminRoutes(options: AdminRoutesOptions): FastifyPluginAsync {
     );
 
     // -------------------------------------------------------------------------
-    // Requirement 11: User & Support Lookup
+    // Requirement 11 & 22: User Directory, Lookup & Enriched Detail
     // -------------------------------------------------------------------------
-    fastify.get<{ Querystring: { email?: string } }>(
+    const FILTER_LABELS: Readonly<Record<AdminUserDirectoryFilter, string>> = {
+      all: 'All',
+      active: 'Active',
+      deleting: 'Pending Deletion',
+      flagged: 'Needs attention',
+      dormant: 'No activity',
+    };
+
+    const SORT_LABELS: Readonly<Record<AdminUserDirectorySort, string>> = {
+      newest: 'Newest',
+      last_active: 'Last Active',
+      completions: 'Most Completions',
+    };
+
+    const ONBOARDING_BADGES: Readonly<Record<AdminOnboardingStatus, { label: string; cls: string }>> = {
+      completed: { label: 'Completed', cls: 'badge-success' },
+      skipped: { label: 'Skipped', cls: 'badge-neutral' },
+      grandfathered: { label: 'Existing account', cls: 'badge-info' },
+      incomplete: { label: 'Incomplete', cls: 'badge-warning' },
+    };
+
+    function setUserNoStoreHeaders(reply: FastifyReply): void {
+      reply.header('Cache-Control', 'private, no-store');
+    }
+
+    function renderOnboardingBadge(status: AdminOnboardingStatus): string {
+      const meta = ONBOARDING_BADGES[status];
+      return `<span class="badge ${meta.cls}">${escapeHtml(meta.label)}</span>`;
+    }
+
+    function renderUserStatusBadges(opts: {
+      readonly deletionState: 'active' | 'pending_deletion' | 'purging';
+      readonly purgeAttempts: number;
+      readonly photoUploadStrikes: number;
+      readonly isPhotoBanned: boolean;
+      readonly isMickeyBanned: boolean;
+      readonly isLocked: boolean;
+    }): string {
+      const badges: string[] = [];
+      if (opts.deletionState === 'active') {
+        badges.push('<span class="badge badge-success">active</span>');
+      } else {
+        badges.push(`<span class="badge badge-warning">${escapeHtml(opts.deletionState)}</span>`);
+      }
+      if (opts.purgeAttempts > 0) {
+        badges.push(`<span class="badge badge-danger">${escapeHtml(opts.purgeAttempts)} purge fail(s)</span>`);
+      }
+      if (opts.isLocked) {
+        badges.push('<span class="badge badge-warning">Locked</span>');
+      }
+      if (opts.isPhotoBanned) {
+        badges.push('<span class="badge badge-danger">Photo Banned</span>');
+      }
+      if (opts.photoUploadStrikes > 0) {
+        badges.push(`<span class="badge badge-warning">${escapeHtml(opts.photoUploadStrikes)} strike(s)</span>`);
+      }
+      if (opts.isMickeyBanned) {
+        badges.push('<span class="badge badge-danger">Mickey Banned</span>');
+      }
+      return `<div style="display:flex; flex-wrap:wrap; gap:0.25rem;">${badges.join('')}</div>`;
+    }
+
+    function renderUserDetailHtml(
+      user: AdminUserSummary,
+      lockout: LockoutRow | null,
+      opts: { readonly showBackToDirectory: boolean },
+    ): string {
+      const pushTable = table(user.recentPushRegistrations, [
+        { header: 'Registration ID', cell: (r) => `<code>${escapeHtml(r.id)}</code>` },
+        { header: 'Status', cell: (r) => escapeHtml(r.status) },
+        { header: 'Updated At', cell: (r) => localTime(r.updatedAt) },
+      ], { paginate: false });
+
+      // Account-deletion R5.7, R8.12: admin sees a pending account with its status. Read-only: the page
+      // has no control that requests, cancels or accelerates a deletion (R17.4).
+      const deletionCardHtml =
+        user.deletionState === 'active'
+          ? ''
+          : `
+          <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">Deletion</h3>
+          <div class="metric-grid" data-testid="deletion-card">
+            <div class="metric-card">
+              <div class="metric-label">State</div>
+              <div class="metric-val" style="font-size: 1.1rem;"><span class="mono">${escapeHtml(user.deletionState)}</span></div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Requested At</div>
+              <div class="metric-val" style="font-size: 1rem;">${localTime(user.deletionRequestedAt)}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Scheduled Purge At</div>
+              <div class="metric-val" style="font-size: 1rem;">${localTime(user.scheduledPurgeAt)}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Purge Progress</div>
+              <div class="metric-val" style="font-size: 1.1rem;">stage ${escapeHtml(user.purgeStage)} of 5</div>
+              ${
+                user.purgeAttempts > 0
+                  ? `<div class="text-xs text-muted" style="margin-top: 0.25rem;"><span class="badge badge-warning">${escapeHtml(user.purgeAttempts)} failed attempt(s): purge is failing; see the server log</span></div>`
+                  : ''
+              }
+            </div>
+          </div>`;
+
+      const onboardingTimestamp =
+        user.onboarding.completedAt ??
+        user.onboarding.skippedAt ??
+        user.onboarding.grandfatheredAt ??
+        null;
+
+      const lockoutDetailHtml =
+        lockout === null
+          ? '<span class="badge badge-success">Not locked</span>'
+          : `<span class="badge badge-warning">Locked</span> <span class="text-xs text-muted" style="display:block; margin-top:0.25rem;">${escapeHtml(lockout.failedAttempts)} failed attempt(s); expires ${localTime(lockout.lockedUntilMs)}</span>`;
+
+      const photoBanHtml = user.moderation.isPhotoBanned
+        ? `<span class="badge badge-danger">Banned</span>${user.moderation.photoBanReason ? `<div class="text-xs text-muted" style="margin-top:0.25rem;">${escapeHtml(user.moderation.photoBanReason)}</div>` : ''}${user.moderation.photoBannedAt ? `<div class="text-xs text-muted">${localTime(user.moderation.photoBannedAt)}</div>` : ''}`
+        : '<span class="badge badge-neutral">None</span>';
+
+      const mickeyBanHtml = user.moderation.isMickeyBanned
+        ? `<span class="badge badge-danger">Banned</span>${user.moderation.mickeyBanReason ? `<div class="text-xs text-muted" style="margin-top:0.25rem;">${escapeHtml(user.moderation.mickeyBanReason)}</div>` : ''}${user.moderation.mickeyBannedAt ? `<div class="text-xs text-muted">${localTime(user.moderation.mickeyBannedAt)}</div>` : ''}`
+        : '<span class="badge badge-neutral">None</span>';
+
+      return `
+        <div class="card">
+          ${
+            opts.showBackToDirectory
+              ? `<p style="margin-bottom: 0.75rem;"><a href="/admin/users">&larr; Back to Users Directory</a></p>`
+              : ''
+          }
+          <h2>Account Details: ${escapeHtml(user.email)}</h2>
+          <div class="metric-grid">
+            <div class="metric-card">
+              <div class="metric-label">User ID</div>
+              <div class="metric-val" style="font-size: 1rem;"><span class="mono">${escapeHtml(user.id)}</span></div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Display Name</div>
+              <div class="metric-val" style="font-size: 1.1rem;">${escapeHtml(user.displayName ?? '-')}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Created At</div>
+              <div class="metric-val" style="font-size: 1rem;">${localTime(user.createdAt)}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Last Active</div>
+              <div class="metric-val" style="font-size: 1rem;">${localTime(user.lastActiveAt)}</div>
+            </div>
+          </div>
+          ${deletionCardHtml}
+
+          <h3 style="margin-top: 1.25rem; margin-bottom: 0.5rem;">Onboarding</h3>
+          <div class="metric-grid">
+            <div class="metric-card">
+              <div class="metric-label">Status</div>
+              <div class="metric-val" style="font-size: 1rem;">${renderOnboardingBadge(user.onboarding.status)}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Initial Intent</div>
+              <div class="metric-val" style="font-size: 1rem;">${escapeHtml(user.onboarding.initialIntent ?? '-')}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Selected Park</div>
+              <div class="metric-val" style="font-size: 1rem;">${escapeHtml(user.onboarding.selectedPark ?? '-')}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Recorded At</div>
+              <div class="metric-val" style="font-size: 1rem;">${localTime(onboardingTimestamp)}</div>
+            </div>
+          </div>
+
+          <h3 style="margin-top: 1.25rem; margin-bottom: 0.5rem;">Engagement & Activity Counts</h3>
+          <div class="metric-grid">
+            <div class="metric-card">
+              <div class="metric-label">Completions</div>
+              <div class="metric-val">${user.completionCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Ratings</div>
+              <div class="metric-val">${user.ratingCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Notes</div>
+              <div class="metric-val">${user.noteCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Food Logs</div>
+              <div class="metric-val">${user.foodLogCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Friends</div>
+              <div class="metric-val">${user.friendCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Trips</div>
+              <div class="metric-val">${user.tripCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Pins</div>
+              <div class="metric-val" style="font-size: 1.1rem;">${user.pinsUnlockedCount} unlocked / ${user.pinsClaimedCount} claimed</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Photos</div>
+              <div class="metric-val">${user.photoCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Hidden Mickeys</div>
+              <div class="metric-val" style="font-size: 1.1rem;">${user.mickeysFoundCount} found / ${user.mickeysSubmittedCount} submitted</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Custom Lists</div>
+              <div class="metric-val">${user.customListCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Favorites</div>
+              <div class="metric-val">${user.favoriteCount}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Active Sessions</div>
+              <div class="metric-val">${user.activeSessionCount}</div>
+            </div>
+          </div>
+
+          <h3 style="margin-top: 1.25rem; margin-bottom: 0.5rem;">Moderation & Safety</h3>
+          <div class="metric-grid">
+            <div class="metric-card">
+              <div class="metric-label">Login Lockout</div>
+              <div class="metric-val" style="font-size: 0.95rem;">${lockoutDetailHtml}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Photo Strikes</div>
+              <div class="metric-val">${user.moderation.photoUploadStrikes}</div>
+              ${
+                user.moderation.lastPhotoStrikeAt
+                  ? `<div class="text-xs text-muted" style="margin-top: 0.25rem;">Last: ${localTime(user.moderation.lastPhotoStrikeAt)}</div>`
+                  : ''
+              }
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Photo Upload Ban</div>
+              <div class="metric-val" style="font-size: 0.95rem;">${photoBanHtml}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Mickey Submission Ban</div>
+              <div class="metric-val" style="font-size: 0.95rem;">${mickeyBanHtml}</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">User Blocks</div>
+              <div class="metric-val" style="font-size: 1rem;">Blocking ${user.moderation.blockingCount} / Blocked by ${user.moderation.blockedByCount}</div>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 1rem; margin-top: 1.5rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
+            <a class="btn" href="/admin/accounts/lockouts">Check Lockout Status</a>
+            <a class="btn" href="/admin/users/${escapeHtml(user.id)}/pins">Pin Diagnostic</a>
+            <form method="POST" action="/admin/users/${escapeHtml(user.id)}/revoke-sessions" style="display:inline;">
+              <button type="submit" class="btn btn-danger">Revoke All Sessions</button>
+            </form>
+          </div>
+
+          <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">Recent Push Registrations (Up to 5)</h3>
+          ${pushTable}
+        </div>
+      `;
+    }
+
+    fastify.get<{
+      Querystring: {
+        email?: string;
+        q?: string;
+        status?: string;
+        sort?: string;
+        page?: string;
+      };
+    }>(
       '/admin/users',
       { preHandler: options.basicAuth },
       async (request, reply) => {
+        setUserNoStoreHeaders(reply);
         const email = request.query.email?.trim();
-        await renderAdminSection(reply, 'User Lookup & Support', async () => {
-          let userDetailsHtml = '';
 
+        await renderAdminSection(reply, 'Users & Support', async () => {
+          // Exact-email lookup path (Requirement 11.1, 11.2, 17.1, 22.2): never lists other users on miss.
           if (email) {
             const user = await options.repo.findUserByEmail(email);
+            let lookupResultHtml: string;
             if (!user) {
-              userDetailsHtml = `
+              lookupResultHtml = `
                 <div class="card">
                   <p class="badge badge-warning">No matching account was found.</p>
+                  <p style="margin-top: 0.75rem;"><a href="/admin/users">&larr; Browse all users</a></p>
                 </div>
               `;
             } else {
-              const pushTable = table(user.recentPushRegistrations, [
-                { header: 'Registration ID', cell: (r) => `<code>${escapeHtml(r.id)}</code>` },
-                { header: 'Status', cell: (r) => escapeHtml(r.status) },
-                { header: 'Updated At', cell: (r) => localTime(r.updatedAt) },
-              ]);
-
-              // Account-deletion R5.7, R8.12: admin sees a pending account with its status. Read-only: the page
-              // has no control that requests, cancels or accelerates a deletion (R17.4).
-              const deletionCardHtml =
-                user.deletionState === 'active'
-                  ? ''
-                  : `
-                  <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">Deletion</h3>
-                  <div class="metric-grid" data-testid="deletion-card">
-                    <div class="metric-card">
-                      <div class="metric-label">State</div>
-                      <div class="metric-val" style="font-size: 1.1rem;"><span class="mono">${escapeHtml(user.deletionState)}</span></div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Requested At</div>
-                      <div class="metric-val" style="font-size: 1rem;">${localTime(user.deletionRequestedAt)}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Scheduled Purge At</div>
-                      <div class="metric-val" style="font-size: 1rem;">${localTime(user.scheduledPurgeAt)}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Purge Progress</div>
-                      <div class="metric-val" style="font-size: 1.1rem;">stage ${escapeHtml(user.purgeStage)} of 5</div>
-                      ${
-                        user.purgeAttempts > 0
-                          ? `<div class="text-xs text-muted" style="margin-top: 0.25rem;"><span class="badge badge-warning">${escapeHtml(user.purgeAttempts)} failed attempt(s): purge is failing; see the server log</span></div>`
-                          : ''
-                      }
-                    </div>
-                  </div>`;
-
-              userDetailsHtml = `
-                <div class="card">
-                  <h2>Account Details: ${escapeHtml(user.email)}</h2>
-                  <div class="metric-grid">
-                    <div class="metric-card">
-                      <div class="metric-label">User ID</div>
-                      <div class="metric-val" style="font-size: 1rem;"><span class="mono">${escapeHtml(user.id)}</span></div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Display Name</div>
-                      <div class="metric-val" style="font-size: 1.1rem;">${escapeHtml(user.displayName ?? '-')}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Created At</div>
-                      <div class="metric-val" style="font-size: 1rem;">${localTime(user.createdAt)}</div>
-                    </div>
-                  </div>
-                  ${deletionCardHtml}
-
-                  <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">Engagement & Activity Counts</h3>
-                  <div class="metric-grid">
-                    <div class="metric-card">
-                      <div class="metric-label">Completions</div>
-                      <div class="metric-val">${user.completionCount}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Ratings</div>
-                      <div class="metric-val">${user.ratingCount}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Notes</div>
-                      <div class="metric-val">${user.noteCount}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Friends</div>
-                      <div class="metric-val">${user.friendCount}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Trips</div>
-                      <div class="metric-val">${user.tripCount}</div>
-                    </div>
-                    <div class="metric-card">
-                      <div class="metric-label">Active Sessions</div>
-                      <div class="metric-val">${user.activeSessionCount}</div>
-                    </div>
-                  </div>
-
-                  <div style="display: flex; gap: 1rem; margin-top: 1.5rem; margin-bottom: 1.5rem;">
-                    <a class="btn" href="/admin/accounts/lockouts">Check Lockout Status</a>
-                    <a class="btn" href="/admin/users/${escapeHtml(user.id)}/pins">Pin Diagnostic</a>
-                    <form method="POST" action="/admin/users/${escapeHtml(user.id)}/revoke-sessions" style="display:inline;">
-                      <button type="submit" class="btn btn-danger">Revoke All Sessions</button>
-                    </form>
-                  </div>
-
-                  <h3 style="margin-top: 1rem; margin-bottom: 0.5rem;">Recent Push Registrations (Up to 5)</h3>
-                  ${pushTable}
-                </div>
-              `;
+              const lockout = await options.repo.getUserLockout(user.id);
+              lookupResultHtml = renderUserDetailHtml(user, lockout, { showBackToDirectory: true });
             }
+
+            return `
+              ${explainerBanner(
+                '👤',
+                'User Support & Account Lookup',
+                'Exact email lookup or full directory browse. Surfaces account metadata, onboarding status, engagement counts, moderation flags, push tokens, and session revocation.',
+              )}
+              <div class="card">
+                <h2>Lookup User by Email</h2>
+                <form method="GET" action="/admin/users" style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem; flex-wrap: wrap;">
+                  <input type="email" name="email" value="${escapeHtml(email)}" placeholder="guest@example.com" class="form-input" required />
+                  <button type="submit" class="btn">Lookup Exact Email</button>
+                  <a href="/admin/users" class="btn btn-secondary">Browse Directory</a>
+                </form>
+              </div>
+              ${lookupResultHtml}
+            `;
           }
+
+          // Paginated directory mode (Requirement 22.1)
+          const parsed = parseUserDirectoryQuery(request.query as Record<string, unknown>);
+          const [directory, activeLockouts] = await Promise.all([
+            options.repo.listUsers({
+              search: parsed.search,
+              filter: parsed.filter,
+              sort: parsed.sort,
+              page: parsed.page,
+              pageSize: parsed.pageSize,
+            }),
+            options.repo.getActiveLockouts(),
+          ]);
+
+          const lockedUserIds = new Set(activeLockouts.map((l) => l.userId));
+          const pagination = computePagination(directory.total, directory.page, directory.pageSize);
+
+          const directoryTable = table(
+            directory.rows,
+            [
+              {
+                header: 'User',
+                cell: (r) => `
+                  <a href="/admin/users/${escapeHtml(r.id)}"><strong>${escapeHtml(r.displayName ?? '(no name)')}</strong></a>
+                  <div class="text-xs text-muted mono">${escapeHtml(r.email)}</div>
+                `,
+              },
+              {
+                header: 'Status',
+                cell: (r) =>
+                  renderUserStatusBadges({
+                    deletionState: r.deletionState,
+                    purgeAttempts: r.purgeAttempts,
+                    photoUploadStrikes: r.photoUploadStrikes,
+                    isPhotoBanned: r.isPhotoBanned,
+                    isMickeyBanned: r.isMickeyBanned,
+                    isLocked: lockedUserIds.has(r.id),
+                  }),
+              },
+              { header: 'Signed Up', cell: (r) => localTime(r.createdAt) },
+              { header: 'Last Active', cell: (r) => localTime(r.lastActiveAt) },
+              {
+                header: 'Onboarding',
+                cell: (r) =>
+                  `${renderOnboardingBadge(r.onboardingStatus)}${
+                    r.onboardingIntent
+                      ? `<div class="text-xs text-muted" style="margin-top:0.2rem;">${escapeHtml(r.onboardingIntent)}</div>`
+                      : ''
+                  }`,
+              },
+              {
+                header: 'Activity',
+                cell: (r) =>
+                  `<span class="mono text-sm">${escapeHtml(r.completionCount)} rides &middot; ${escapeHtml(r.foodLogCount)} food &middot; ${escapeHtml(r.tripCount)} trips</span>`,
+              },
+            ],
+            { paginate: false },
+          );
+
+          const filterOptions = USER_DIRECTORY_FILTERS.map(
+            (f) => `<option value="${escapeHtml(f)}"${parsed.filter === f ? ' selected' : ''}>${escapeHtml(FILTER_LABELS[f])}</option>`,
+          ).join('');
+          const sortOptions = USER_DIRECTORY_SORTS.map(
+            (s) => `<option value="${escapeHtml(s)}"${parsed.sort === s ? ' selected' : ''}>${escapeHtml(SORT_LABELS[s])}</option>`,
+          ).join('');
+
+          const prevLink = pagination.hasPrev
+            ? `<a class="btn btn-sm btn-secondary" href="${escapeHtml(buildDirectoryHref(parsed, pagination.page - 1))}">&larr; Previous</a>`
+            : '';
+          const nextLink = pagination.hasNext
+            ? `<a class="btn btn-sm btn-secondary" href="${escapeHtml(buildDirectoryHref(parsed, pagination.page + 1))}">Next &rarr;</a>`
+            : '';
 
           return `
             ${explainerBanner(
               '👤',
-              'User Support & Account Lookup',
-              'Case-insensitive search by user email. Surfaces engagement statistics (completions, ratings, notes, trips), active device push tokens, and instant session revocation.',
+              'Users & Support Directory',
+              'Browse all non-tombstone accounts, filter by lifecycle or moderation status, search by partial email or display name, and open any account for full operational diagnostics.',
             )}
             <div class="card">
-              <h2>Lookup User by Email</h2>
-              <form method="GET" action="/admin/users" style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem;">
-                <input type="email" name="email" value="${escapeHtml(email ?? '')}" placeholder="guest@example.com" class="form-input" required />
-                <button type="submit" class="btn">Search</button>
+              <h2>Search & Filter Users</h2>
+              <form method="GET" action="/admin/users" style="display: flex; gap: 0.65rem; align-items: flex-end; flex-wrap: wrap; margin-top: 0.5rem;">
+                <label style="display:flex; flex-direction:column; gap:0.25rem; flex: 1 1 240px;">
+                  <span class="text-xs text-muted">Search email or display name</span>
+                  <input type="search" name="q" value="${escapeHtml(parsed.search)}" placeholder="Name or email..." class="form-input" style="max-width:none;" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.25rem;">
+                  <span class="text-xs text-muted">Filter</span>
+                  <select name="status" class="form-input form-input-sm" style="max-width:none;">${filterOptions}</select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.25rem;">
+                  <span class="text-xs text-muted">Sort</span>
+                  <select name="sort" class="form-input form-input-sm" style="max-width:none;">${sortOptions}</select>
+                </label>
+                <button type="submit" class="btn">Apply</button>
+                ${
+                  parsed.search !== '' || parsed.filter !== 'all' || parsed.sort !== 'newest'
+                    ? `<a href="/admin/users" class="btn btn-secondary">Reset</a>`
+                    : ''
+                }
               </form>
             </div>
-            ${userDetailsHtml}
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+                <p class="text-muted" style="margin:0;">
+                  <strong>${directory.total}</strong> account${directory.total === 1 ? '' : 's'} &middot; Page ${pagination.page} of ${pagination.totalPages}
+                </p>
+                <div style="display:flex; gap:0.5rem;">${prevLink}${nextLink}</div>
+              </div>
+              ${directoryTable}
+              <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.75rem;">${prevLink}${nextLink}</div>
+            </div>
           `;
+        });
+      },
+    );
+
+    fastify.get<{ Params: { userId: string } }>(
+      '/admin/users/:userId',
+      { preHandler: options.basicAuth },
+      async (request, reply) => {
+        setUserNoStoreHeaders(reply);
+        const { userId } = request.params;
+        await renderAdminSection(reply, 'User Detail', async () => {
+          const user = await options.repo.findUserById(userId);
+          if (!user) {
+            throw new AppError('admin_user_not_found', `User with ID '${userId}' not found.`);
+          }
+          const lockout = await options.repo.getUserLockout(user.id);
+          return renderUserDetailHtml(user, lockout, { showBackToDirectory: true });
         });
       },
     );
@@ -1765,6 +2092,10 @@ export function adminRoutes(options: AdminRoutesOptions): FastifyPluginAsync {
       '/admin/users/:userId/revoke-sessions',
       { preHandler: options.basicAuth },
       async (request, reply) => {
+        setUserNoStoreHeaders(reply);
+        if (!isSameOriginRequest(request.headers)) {
+          return reply.status(403).send({ error: 'Forbidden', message: 'Cross-origin request refused' });
+        }
         const { userId } = request.params;
         const count = await options.repo.revokeAllSessions(userId);
 
@@ -1773,8 +2104,12 @@ export function adminRoutes(options: AdminRoutesOptions): FastifyPluginAsync {
           `<div class="card">
             <h2>Session Revocation Complete</h2>
             <p>Revoked <strong>${count}</strong> active session(s) for user <code>${escapeHtml(userId)}</code>.</p>
-            <p style="margin-top: 1rem;"><a href="/admin/users">&larr; Return to User Search</a></p>
+            <p style="margin-top: 1rem; display: flex; gap: 1rem; flex-wrap: wrap;">
+              <a href="/admin/users/${escapeHtml(userId)}">&larr; Return to User Detail</a>
+              <a href="/admin/users">Browse Users Directory</a>
+            </p>
           </div>`,
+          '/admin/users',
         );
         reply.type('text/html; charset=utf-8').status(200).send(html);
       },
@@ -1787,6 +2122,7 @@ export function adminRoutes(options: AdminRoutesOptions): FastifyPluginAsync {
       '/admin/users/:userId/pins',
       { preHandler: options.basicAuth },
       async (request, reply) => {
+        setUserNoStoreHeaders(reply);
         const { userId } = request.params;
         await renderAdminSection(reply, `User Pins: ${userId}`, async () => {
           const userExists = await options.repo.userExists(userId);
@@ -1853,6 +2189,7 @@ export function adminRoutes(options: AdminRoutesOptions): FastifyPluginAsync {
       '/admin/users/:userId/pins/reconcile',
       { preHandler: options.basicAuth },
       async (request, reply) => {
+        setUserNoStoreHeaders(reply);
         const { userId } = request.params;
         const userExists = await options.repo.userExists(userId);
         if (!userExists) {

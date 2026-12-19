@@ -2,7 +2,7 @@
 
 What the app does, grouped by area, with where each feature lives and which spec owns it. This is a map, not a spec. The specs in `.kiro/specs/` are the source of truth for exact behavior.
 
-**Snapshot:** commit `8011d9f` (2026-11-29). 52 specs, 81 API migrations.
+**Snapshot:** commit `8011d9f` (2026-12-18). 52 specs, 81 API migrations.
 
 **Keeping it current:** update this file in the same change that ships, removes or re-statuses a feature (rule in `.kiro/steering/tech-conventions.md`, "Keep `docs/features.md` current"). Bump the snapshot line when you do.
 
@@ -124,7 +124,7 @@ All screens are in `TripsStack` and `screens/trips/`. A trip is shared by a grou
 
 ## 8. Operator tools (backend)
 
-**Admin Panel** (HTML pages under `/admin/*`, spec `admin-panel`): users and lockouts, catalog and catalog sync, config, Disney transport health, infra, growth, notifications, feedback, photos moderation, pins, Hidden Mickeys moderation, dining-plan data, ticket prices (refresh, block, diagnose), and the wait-forecast model (accuracy, derived stats, sampling).
+**Admin Panel** (HTML pages under `/admin/*`, spec `admin-panel`): users directory and enriched account detail (`/admin/users`, `/admin/users/:userId`), lockouts, catalog and catalog sync, config, Disney transport health, infra, growth, notifications, feedback, photos moderation, pins, Hidden Mickeys moderation, dining-plan data, ticket prices (refresh, block, diagnose), and the wait-forecast model (accuracy, derived stats, sampling).
 
 **Scheduled jobs.** An external cron (cron-job.org) calls each endpoint with a secret header. Each accepts POST, and the ones in `hosting.md` also accept HEAD. They answer `202` and do the work after responding.
 
