@@ -743,6 +743,8 @@ export async function buildApp(
     repo: intelligenceRepo,
     weatherClient,
     liveService,
+    // crowd-calendar R20.3: parks served the Step 3A wait bias correction.
+    waitBiasServedParks: config.intelligence.waitBiasServedParks ?? [],
   });
   const derivedStatsService = createDerivedStatsService({
     repo: intelligenceRepo,

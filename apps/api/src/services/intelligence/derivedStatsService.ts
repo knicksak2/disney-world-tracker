@@ -6,7 +6,12 @@ import type {
   WaitForecastAccuracyRow,
 } from './IntelligenceRepo.js';
 import { updateAccuracy } from './calibration.js';
-import { applyWaitBiasCorrection, crowdMultiplierVariant } from './waitMath.js';
+import {
+  applyWaitBiasCorrection,
+  crowdMultiplierVariant,
+  WAIT_FORECAST_LEAD_DAYS,
+  WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER,
+} from './waitMath.js';
 import {
   computeWeatherSensitivities as computeWeatherSensitivitiesPure,
   type ConditionWaitAggregate,
@@ -47,16 +52,6 @@ const WAIT_ARCHIVE_LOOKBACK_DAYS = 7;
 const WAIT_ARCHIVE_RETENTION_DAYS = 1100;
 
 /**
- * R18: lead times at which wait predictions are frozen for scoring.
- *
- * Shorter than the crowd forecast's `[30, 14, 7, 3, 1]` because wait predictions
- * are consumed for touring decisions days out, not a month out, and because a
- * 30-day-old wait prediction would be scored against a model that has since
- * re-learned the ride's shape several times over.
- */
-const WAIT_FORECAST_LEAD_DAYS = [7, 3, 1] as const;
-
-/**
  * Eastern hours sampled for scoring: mid-morning, early afternoon, late
  * afternoon, evening. Four points span the intra-day curve's shape (the climb,
  * the peak, the plateau, the evening fall) without logging all 24 hours for
@@ -75,15 +70,6 @@ const WAIT_FORECAST_MAX_EXPERIENCES = 40;
 
 /** R18.7: retention for scored wait-forecast rows. */
 const WAIT_FORECAST_RETENTION_DAYS = 180;
-
-/**
- * R18.10 (Step 3A of the 2026-10-08 bias-vs-lag runbook): minimum scored
- * sample count before a measured per-`(experience_id, lead_days)` bias is
- * trusted enough to drive the shadow challenger. Reuses R15's existing
- * `TIER1_RELIABILITY_THRESHOLD` reliability bar (also 30) rather than
- * inventing a new one.
- */
-const WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER = 30;
 
 /**
  * R7.6: retention for scored crowd-forecast rows.
@@ -243,13 +229,22 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
    * it already returns all 24 hours for a whole batch of Experiences, so 4 parks
    * x 3 leads is 12 calls regardless of how many rides are tracked.
    *
-   * Step 3A (2026-10-08 bias-vs-lag runbook, R18.10): as of this change the
-   * shadow challenger IS configured. `challenger_wait_minutes` is set to
-   * `applyWaitBiasCorrection(predicted, bias)` wherever a scored
-   * `wait_forecast_accuracy` row exists for that `(experience_id, lead_days)`
-   * with `sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER`,
-   * and stays `null` otherwise. This never touches the served
-   * `predicted_wait_minutes` — only the shadow column (R18.5, R18.6).
+   * Capture logs the SERVED value verbatim as `predicted_wait_minutes`; it
+   * never applies a correction itself. Alongside it, it freezes the
+   * uncorrected model output as `raw_predicted_wait_minutes` (R20.4). The two
+   * differ only at parks in `WAIT_BIAS_SERVED_PARKS`, where
+   * `predictionService` serves the Step 3A correction (R20.1).
+   *
+   * Step 3A eligibility (R18.10, amended by R20.6): a `wait_forecast_accuracy`
+   * row for that `(experience_id, lead_days)` with
+   * `raw_sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER`
+   * and a finite `raw_bias`. The bias is always the RAW model's, never the
+   * served one, so a served correction cannot cancel itself.
+   *  - Where 3A is served (R20.7), no shadow 3A is written: it would equal the
+   *    served value, and the raw columns already hold the counterfactual.
+   *  - Elsewhere, `challenger_wait_minutes = applyWaitBiasCorrection(raw, raw_bias)`.
+   *  - Step 4 (R7.8) fires only when 3A is NOT eligible, so it stays on exactly
+   *    the rows it fired on before promotion.
    */
   async function captureWaitForecasts(now: Date) {
     if (
@@ -307,11 +302,16 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       for (const lead of WAIT_FORECAST_LEAD_DAYS) {
         const targetDate = new Date(todayEastern.getTime() + lead * 86400000);
         try {
-          const snapshot = await deps.predictionService.getDaySnapshot(
-            experienceIds,
-            park,
-            targetDate,
-          );
+          // R20.4: the raw-aware read when available; a prediction service
+          // without it (test fakes) serves raw, so raw == served.
+          const { snapshots: snapshot, rawWaits, correctedExperienceIds } =
+            typeof deps.predictionService.getDaySnapshotWithRaw === 'function'
+              ? await deps.predictionService.getDaySnapshotWithRaw(experienceIds, park, targetDate)
+              : {
+                  snapshots: await deps.predictionService.getDaySnapshot(experienceIds, park, targetDate),
+                  rawWaits: {} as Record<string, Record<number, number>>,
+                  correctedExperienceIds: new Set<string>() as ReadonlySet<string>,
+                };
           for (const experienceId of experienceIds) {
             const waits = snapshot[experienceId]?.waits;
             if (!waits) continue;
@@ -319,20 +319,32 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
               const entry = waits.find((w) => w.hour === hour);
               if (!entry || !Number.isFinite(entry.predictedWaitMinutes)) continue;
 
-              // R18.10 (Step 3A): the shadow challenger. Looked up by the SAME
-              // key reconciliation scores against; never touches `entry` or
-              // the served `predicted_wait_minutes` below.
+              // Served value, logged verbatim; raw is the uncorrected model.
+              const predicted = entry.predictedWaitMinutes;
+              const rawCandidate = rawWaits[experienceId]?.[hour];
+              const raw = typeof rawCandidate === 'number' && Number.isFinite(rawCandidate)
+                ? rawCandidate
+                : predicted;
+
+              // R18.10 / R20.6 (Step 3A): eligibility and bias come from the
+              // RAW tally, looked up by the SAME key reconciliation scores.
               const acc = accuracyByKey.get(`${experienceId}|${lead}`);
+              const threeAEligible =
+                !!acc &&
+                acc.raw_sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER &&
+                acc.raw_bias != null &&
+                Number.isFinite(acc.raw_bias);
+              // R20.7: no shadow 3A where 3A is already served.
               let challengerWaitMinutes =
-                acc && acc.sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER
-                  ? applyWaitBiasCorrection(entry.predictedWaitMinutes, acc.bias)
+                threeAEligible && !correctedExperienceIds.has(experienceId)
+                  ? applyWaitBiasCorrection(raw, acc!.raw_bias as number)
                   : null;
 
               // R7.8 (Step 4): a SEPARATE, lower-priority shadow challenger,
-              // scoped to MK/AK only, and only when Step 3A left this row's
-              // challenger null — the two are mutually exclusive on the same
+              // scoped to MK/AK only, and only when Step 3A is not eligible
+              // for this row — the two are mutually exclusive on the same
               // column (Property 23). Collects data only; no promotion.
-              if (challengerWaitMinutes === null) {
+              if (!threeAEligible) {
                 const crowdAcc = crowdAccuracyByPark.get(park);
                 const scored = crowdAcc?.filter((a) => a.sample_count > 0 && Number.isFinite(a.bias));
                 if (scored && scored.length > 0) {
@@ -342,7 +354,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
                       nearest = candidate;
                     }
                   }
-                  challengerWaitMinutes = crowdMultiplierVariant(entry.predictedWaitMinutes, nearest.bias);
+                  challengerWaitMinutes = crowdMultiplierVariant(predicted, nearest.bias);
                 }
               }
 
@@ -351,12 +363,14 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
                 date: targetDate,
                 hour,
                 lead_days: lead,
-                predicted_wait_minutes: entry.predictedWaitMinutes,
+                predicted_wait_minutes: predicted,
                 forecasted_at: now,
                 challenger_wait_minutes: challengerWaitMinutes,
                 observed_wait_minutes: null,
                 error: null,
                 challenger_error: null,
+                raw_predicted_wait_minutes: raw,
+                raw_error: null,
               });
             }
           }
@@ -424,6 +438,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       observed_wait_minutes: number;
       error: number;
       challenger_error: number | null;
+      raw_error: number;
     }> = [];
 
     // Accuracy is accumulated in memory across this batch, then written once.
@@ -448,6 +463,11 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       const error = log.predicted_wait_minutes - observedWait;
       const challengerError =
         log.challenger_wait_minutes != null ? log.challenger_wait_minutes - observedWait : null;
+      // R20.5: the uncorrected model's error on the same observation. Rows
+      // captured before migration 0082 have no raw value; nothing was served
+      // corrected then, so the served prediction IS the raw one.
+      const rawPredicted = log.raw_predicted_wait_minutes ?? log.predicted_wait_minutes;
+      const rawError = rawPredicted - observedWait;
 
       updates.push({
         experience_id: log.experience_id,
@@ -457,6 +477,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
         observed_wait_minutes: observedWait,
         error,
         challenger_error: challengerError,
+        raw_error: rawError,
       });
 
       const key = `${log.experience_id}|${log.lead_days}`;
@@ -469,6 +490,9 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
         challenger_mae: null,
         challenger_bias: null,
         challenger_sample_count: 0,
+        raw_mae: null,
+        raw_bias: null,
+        raw_sample_count: 0,
       };
 
       const weight = 2 / (Math.min(acc.sample_count, ACCURACY_EMA_MAX_SAMPLES) + 2);
@@ -480,6 +504,20 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       acc.mae = updated.mae;
       acc.bias = updated.bias;
       acc.sample_count = updated.sampleCount;
+
+      // R20.5/R20.6: the raw model keeps its OWN tally, fed only by the raw
+      // error. This is the bias the correction subtracts; feeding it the
+      // served (corrected) error would drive it toward 0 and cancel the
+      // correction.
+      const rWeight = 2 / (Math.min(acc.raw_sample_count, ACCURACY_EMA_MAX_SAMPLES) + 2);
+      const rUpdated = updateAccuracy(
+        { mae: acc.raw_mae ?? 0, bias: acc.raw_bias ?? 0, sampleCount: acc.raw_sample_count },
+        rawError,
+        rWeight,
+      );
+      acc.raw_mae = rUpdated.mae;
+      acc.raw_bias = rUpdated.bias;
+      acc.raw_sample_count = rUpdated.sampleCount;
 
       // R18.5: the challenger keeps its OWN tally so it can never contaminate
       // the served model's numbers.

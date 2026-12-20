@@ -232,11 +232,15 @@ Adds `source TEXT NOT NULL DEFAULT 'observed' CHECK (source IN ('observed','seed
 
 *For any* captured wait-forecast row, `challenger_wait_minutes` equals `applyWaitBiasCorrection(predicted_wait_minutes, bias)` when a `wait_forecast_accuracy` row exists for the same `(experience_id, lead_days)` with `sample_count >= 30`, and is `null` otherwise. The served `predicted_wait_minutes` is unaffected in either case (Property 18 continues to hold).
 
+R20 note: the bias is `raw_bias` (gated on `raw_sample_count >= 30`) applied to `raw_predicted_wait_minutes`, and this property now covers only rows where the correction is not served; where it is served, Property 26 holds instead and the shadow value is absent.
+
 **Validates: Requirements 18.5, 18.10**
 
 ### Property 23: The Step-3A and Step-4 (R7.7) shadow challengers are mutually exclusive
 
 *For any* captured wait-forecast row, at most one of the Step-3A bias-correction shadow value (R18.10) and the Step-4 crowd-bias shadow value (R7.8) is active in `challenger_wait_minutes` — the Step-3A correction always takes priority when both would otherwise apply, and the Step-4 variant is populated for a row only when Step-3A left that row's challenger `null`.
+
+R20 note: exclusivity is by eligibility. Step 4 is populated only when Step 3A is not eligible for that `(experience_id, lead_days)` (no row with `raw_sample_count >= 30` and a finite `raw_bias`), so a row whose 3A correction is served, and whose challenger is therefore `null`, never receives a Step-4 value.
 
 **Validates: Requirements 7.8**
 
@@ -262,6 +266,18 @@ Adds `source TEXT NOT NULL DEFAULT 'observed' CHECK (source IN ('observed','seed
 Added by the `trip-budget` spec. `classifyPurchase` returns a kind only for `type === 'PACKAGE'` with id prefix `lightninglanemultipass_` or `premierpass_` (or the two exact package names) and for `type === 'ATTRACTION'` with id prefix `lightninglane_`; `lightninglanemultipass_80007944` is never classified as Single Pass; a purchase with a missing, non-integer or non-positive `price.amount` is ignored; amounts are stored exactly as `price.amount` (cents). For any extracted day set with duplicate `(park, date)` or `(park, date, purchase_id)` keys, the batch statements contain each key once; the extended `upsertParkScheduleSignals` keeps the existing semantics of `open_time`, `close_time`, `early_entry`, `extended_evening` and `ticketed_event`, takes the value of `ll_multipass_price_cents` from the id-prefix classifier, and adds the four new columns in the same statement; every Lightning Lane column of that statement (including `ll_multipass_price_cents`) is assigned `COALESCE(EXCLUDED.col, park_schedule_signals.col)` and `ll_prices_captured_at` advances only when the row carries a Multi Pass or Premier Pass price, while `ll_multipass_captured_at` and `ll_premier_captured_at` each advance only with a non-null incoming price of their own kind (round 4 L1, see trip-budget Property 19) (non-destructive on null: for any stored row and any later row whose LL fields are null, the stored LL values and `ll_prices_captured_at` are unchanged; trip-budget round 3 M3); the single-pass writes run at most once per `LL_PRICES_MIN_REFRESH_HOURS`; `upsertParkScheduleSignals` is the only writer of `ll_multipass_price_cents`; and a failed extraction or persistence leaves the rest of the pass unaffected. Implementation notes (revised at design review): extraction runs inside the existing per-park loop on the `schedRes` it already fetched and uses the `canonicalPark` it already computes, so there is no destination-level schedule call, no `parks[]` type extension and no `THEMEPARKS_WDW_DESTINATION_ID`; the migration is `0066_lightning_lane_prices.sql` (trip-budget numbering). In `.kiro/specs/trip-budget` this is trip-budget Property 18 (classification) and Property 19 (persistence); the crowd-calendar number is Property 25.
 
 **Validates: Requirements 19.1, 19.2, 19.3, 19.4, 19.5, 19.6, 19.7, 19.8**
+
+### Property 26: Served wait bias correction is bounded, park-scoped, and leaves non-promoted parks identical
+
+*For any* uncorrected model value `raw >= 0` (whole minutes) and finite `raw_bias`, the served value at a park in `WAIT_BIAS_SERVED_PARKS` with an eligible bias row is `raw` when `raw = 0`, and otherwise `max(0, round(raw − clamp(raw_bias, ±15)))`; it is therefore an integer and `|served − raw| <= 15`. The bias row is chosen at `nearestTrackedLeadDays(lead)`; an ineligible row (`raw_sample_count < 30`), a failed accuracy read, or an unlisted park serves `raw`. The R4.5 live substitution replaces the current hour after the correction, so a live reading is never corrected. For a park not in the list, `getDaySnapshot` returns exactly the pre-R20 snapshot and makes no accuracy read. The park list parses as R20.3 states, with the default `Magic Kingdom,Hollywood Studios`.
+
+**Validates: Requirements 20.1, 20.2, 20.3**
+
+### Property 27: The correction's bias is scored on the raw model error, so it cannot cancel itself
+
+*For any* captured row, `raw_predicted_wait_minutes` is the uncorrected model value and is frozen with `predicted_wait_minutes`; at a non-promoted park the two are equal. On reconciliation `raw_error = (raw_predicted_wait_minutes ?? predicted_wait_minutes) − observed`, and the raw tally (`raw_mae`, `raw_bias`, `raw_sample_count`) updates by the capped-alpha form of Property 6 from `raw_error` only, while the served tally updates from `error` only. Consequently, at a promoted park whose served error shrinks toward `0`, `raw_bias` still converges to the raw model's real bias, and the correction it drives does not decay. Where the correction is served, no Step-3A shadow value is written, and Step 4 fires only on rows where Step 3A is ineligible.
+
+**Validates: Requirements 20.4, 20.5, 20.6, 20.7**
 
 ## Error Handling
 
@@ -312,6 +328,7 @@ Concrete defaults so nothing is left to guess. Override via env where noted.
 - `SEED_USER_AGENT` — identifying UA + contact for the one-time RopeDrop seed, e.g. `DisneyApp/1.0 (you@example.com)`. **Mandatory** — RopeDrop returns `403` for bare/generic user agents.
 - `SEED_DELAY_MS` — polite spacing between RopeDrop analysis requests during `seedShapes`; default `2100` (RopeDrop limits `/api/analysis/*` to 30/min). One-time seed only.
 - `SAMPLING_CRON_SECRET` — also required at boot for the sampling endpoint; must be present in every env file (`.env`, `.env.dev`) or the API/scripts fail to load config.
+- `WAIT_BIAS_SERVED_PARKS` (R20.3) — optional; comma-separated theme-park names whose served waits get the Step 3A per-ride bias correction. Unset = `Magic Kingdom,Hollywood Studios`; empty = no park (rollback to shadow everywhere); any unknown name fails startup with a `ConfigError`. Parsed by `waitBiasConfig.ts` `parseWaitBiasServedParks`, exposed as `config.intelligence.waitBiasServedParks`, wired into `createPredictionService({ waitBiasServedParks })`.
 
 ### Constants (defaults)
 - **WDW location:** lat `28.3852`, lon `-81.5639` (single Open-Meteo point).
@@ -475,6 +492,14 @@ Four additive changes; no existing column is dropped or retyped.
 - **`wait_forecast_log`** and **`wait_forecast_accuracy`** (R18) — the wait-side mirror of `crowd_forecast_log` / `crowd_forecast_accuracy`.
   - `wait_forecast_log` — PK `(experience_id, date, hour, lead_days)`; `predicted_wait_minutes REAL NOT NULL`, `forecasted_at TIMESTAMPTZ NOT NULL`, `challenger_wait_minutes REAL` (nullable — shadow mode), `observed_wait_minutes REAL`, `error REAL`, `challenger_error REAL`. The `predicted_*` value is written once and never rewritten; reconciliation fills only the observed/error columns.
   - `wait_forecast_accuracy` — PK `(experience_id, lead_days)`; `mae REAL NOT NULL DEFAULT 0`, `bias REAL NOT NULL DEFAULT 0`, `sample_count INTEGER NOT NULL DEFAULT 0`, plus `challenger_mae REAL`, `challenger_bias REAL`, `challenger_sample_count INTEGER NOT NULL DEFAULT 0` kept as a separate tally so a challenger can never contaminate the served model's numbers.
+
+### Migration `0082_wait_forecast_raw_prediction.sql`
+
+Additive and idempotent (R20.4, R20.5, R20.8); no existing column is dropped or retyped.
+
+- **`wait_forecast_log` gains `raw_predicted_wait_minutes REAL` and `raw_error REAL`** (both nullable; rows captured before 0082 have none). `raw_predicted_wait_minutes` is the uncorrected model value, inserted with and frozen like `predicted_wait_minutes` (absent from the capture upsert's `DO UPDATE SET`); `raw_error` is written by reconciliation.
+- **`wait_forecast_accuracy` gains `raw_mae REAL`, `raw_bias REAL`, `raw_sample_count INTEGER NOT NULL DEFAULT 0 CHECK (raw_sample_count >= 0)`** — the raw model's tally, the only input to the served and shadow correction (R20.6).
+- **Backfill:** `raw_mae/raw_bias/raw_sample_count = mae/bias/sample_count WHERE raw_mae IS NULL`. Valid because nothing was served corrected before 0082, so the served tally was the raw tally; the `IS NULL` guard makes reapplication a no-op on live raw tallies.
 
 ### Property 12: Historical Showtime Patterns and Typical Showtimes Fallback
 

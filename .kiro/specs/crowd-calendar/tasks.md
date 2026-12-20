@@ -329,6 +329,26 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     - Specified and tested in `.kiro/specs/trip-budget/tasks.md` tasks 3.2 (migration `0066`, or the number reserved at implementation time), 6.1 (`llExtract.ts`; crowd-calendar Property 25 = trip-budget Property 18), 6.3 (extended `ScheduleSignalRow` / `upsertParkScheduleSignals` as the single writer, single-pass writer and prune; crowd-calendar Property 25 persistence half = trip-budget Property 19; real-SQL `*.livedb.test.ts`), 6.4 (`samplingService.ts` integration inside the per-park loop, no extra request, single-pass writes once per 12 hours, failure isolated) and 6.5 (read repo). Existing sampling tests must pass unmodified; `ll_multipass_price_cents` and the four new LL columns are assigned non-destructively on null (`COALESCE(EXCLUDED.col, stored)`; `ll_prices_captured_at` advances only with a fresh price, and the two per-pass timestamps `ll_multipass_captured_at` and `ll_premier_captured_at` each advance only with a fresh price of their own kind; Requirement 19.3), its consumers are unchanged, and its value now comes from the id-prefix classifier. The single permitted exception to "unmodified" is an existing assertion, if one exists, that a later pass without a Multi Pass purchase clears `ll_multipass_price_cents`; amend only that assertion deliberately and report it.
     - _Requirements: 19.1, 19.2, 19.3, 19.4, 19.5, 19.6, 19.7, 19.8_
 
+- [x] 24. Serve the Step 3A wait bias correction at promoted parks (R20, Properties 26–27)
+  - [x] 24.1 Migration `0082_wait_forecast_raw_prediction.sql` and `migration0082.test.ts`
+    - Adds `wait_forecast_log.raw_predicted_wait_minutes`/`raw_error` and `wait_forecast_accuracy.raw_mae`/`raw_bias`/`raw_sample_count` (CHECK `>= 0`), backfills the raw tally from the served tally where `raw_mae IS NULL`. Test asserts the backfill, idempotent reapply without clobbering, the CHECK, NULL raw log columns, and no pg-mem-hostile SQL.
+    - _Requirements: 20.4, 20.5, 20.8_
+  - [x] 24.2 Pure helpers in `waitMath.ts`
+    - Move `WAIT_FORECAST_LEAD_DAYS` and `WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER` into `waitMath.ts`; add `nearestTrackedLeadDays` and `servedWaitWithBiasCorrection` with unit cases and a Property 26 fast-check test (200 runs).
+    - _Requirements: 20.1_
+  - [x] 24.3 `WAIT_BIAS_SERVED_PARKS` config
+    - `waitBiasConfig.ts` parser, `config.ts` schema + `superRefine` + `intelligence.waitBiasServedParks`, `.env.example`, `render.yaml` comment; `config.waitBias.test.ts` covers default, normalization, empty, invalid, and the `composeServices` wiring.
+    - _Requirements: 20.3_
+  - [x] 24.4 Repo and derived stats: persist raw values, score the raw tally, gate 3A/Step 4 on raw eligibility
+    - `IntelligenceRepo` writes/reads the raw columns (raw frozen with predicted); `reconcileWaitForecasts` writes `raw_error` and the raw EMA; `captureWaitForecasts` logs served + raw, computes shadow 3A from `raw_bias` on the raw value, skips it where served, and runs Step 4 only when 3A is ineligible. Tests: `waitForecastAccuracy.test.ts`, `waitArchive.livedb.test.ts`.
+    - _Requirements: 20.4, 20.5, 20.6, 20.7_
+  - [x] 24.5 Served correction in `predictionService.getDaySnapshot` (+ `getDaySnapshotWithRaw`) and wiring
+    - Promoted parks read `getWaitForecastAccuracies` (best effort) and serve `servedWaitWithBiasCorrection(raw, raw_bias)` before the R4.5 live substitution; non-promoted parks are unchanged. `composeServices.ts` passes `config.intelligence.waitBiasServedParks`. Tests: `predictionWaitBiasPromotion.test.ts` (Property 26 cases and the Property 27 self-cancel guard).
+    - _Requirements: 20.1, 20.2, 20.6, 20.9_
+  - [x] 24.6 Docs inventory and final gate
+    - Update `docs/features.md` ("Wait forecasting" row, snapshot line); `npm run verify` exits 0.
+    - _Requirements: 20.3, 20.9_
+
 ## Task Dependency Graph
 
 ```json
@@ -367,7 +387,10 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     { "id": 30, "tasks": ["22.1", "22.2"] },
     { "id": 31, "tasks": ["22.3", "22.4"] },
     { "id": 32, "tasks": ["21.8"] },
-    { "id": 33, "tasks": ["23.1"] }
+    { "id": 33, "tasks": ["23.1"] },
+    { "id": 34, "tasks": ["24.1", "24.2", "24.3"] },
+    { "id": 35, "tasks": ["24.4", "24.5"] },
+    { "id": 36, "tasks": ["24.6"] }
   ]
 }
 ```

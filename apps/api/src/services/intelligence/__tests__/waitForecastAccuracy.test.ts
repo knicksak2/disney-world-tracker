@@ -233,6 +233,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 10,
+          raw_bias: 6,
+          raw_sample_count: 30,
         },
       ],
     });
@@ -259,6 +262,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 10,
+          raw_bias: 6,
+          raw_sample_count: 29,
         },
       ],
     });
@@ -295,6 +301,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 10,
+          raw_bias: 10,
+          raw_sample_count: 30,
         },
       ],
     });
@@ -321,6 +330,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 50,
+          raw_bias: 50,
+          raw_sample_count: 30,
         },
       ],
     });
@@ -334,7 +346,7 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
     expect(lead1Rows.every((r) => r.challenger_wait_minutes === 45)).toBe(true);
   });
 
-  it('leaves the served predicted_wait_minutes byte-identical whether or not a challenger exists', async () => {
+  it('capture logs the served value verbatim; it never applies a correction itself', async () => {
     const withChallenger = makeRepo({
       topExperiences: [{ experience_id: EXP_A, park: PARK, peak_baseline: 70 }],
       waitForecastAccuracies: [
@@ -347,6 +359,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 10,
+          raw_bias: 6,
+          raw_sample_count: 30,
         },
       ],
     });
@@ -366,8 +381,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
       .map((r) => r.predicted_wait_minutes);
 
     // Same predicted wait regardless of whether a challenger was computed —
-    // getDaySnapshot's predictedWaitMinutes feeds this column directly,
-    // never adjusted by the bias correction.
+    // the prediction service's served predictedWaitMinutes feeds this column
+    // directly; capture never applies the bias correction itself (R20: only
+    // predictionService does, at promoted parks).
     expect(servedWith).toEqual(servedWithout);
     expect(servedWith.every((v) => v === 50)).toBe(true);
   });
@@ -385,6 +401,9 @@ describe('Feature: crowd-calendar — challenger shadow correction (R18.5 extend
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 10,
+          raw_bias: 6,
+          raw_sample_count: 30,
         },
       ],
     });
@@ -450,6 +469,9 @@ describe('Feature: crowd-calendar — R7.8 second challenger variant (Step 4, MK
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 10,
+          raw_bias: 6,
+          raw_sample_count: 30,
         },
       ],
     });
@@ -464,6 +486,165 @@ describe('Feature: crowd-calendar — R7.8 second challenger variant (Step 4, MK
     expect(lead1Rows.length).toBeGreaterThan(0);
     // 3A's value (50 - 6 = 44), NOT the crowd-bias variant (45).
     expect(lead1Rows.every((r) => r.challenger_wait_minutes === 44)).toBe(true);
+  });
+});
+
+/** An accuracy row with independent served and raw tallies (R20). */
+function accRow(overrides: Record<string, unknown> = {}) {
+  return {
+    experience_id: EXP_A,
+    lead_days: 1,
+    mae: 10,
+    bias: 2,
+    sample_count: 40,
+    challenger_mae: null,
+    challenger_bias: null,
+    challenger_sample_count: 0,
+    raw_mae: 10,
+    raw_bias: 6,
+    raw_sample_count: 30,
+    ...overrides,
+  };
+}
+
+/**
+ * A prediction service exposing `getDaySnapshotWithRaw`, as the real one does:
+ * `served` is what users see, `raw` the uncorrected model, `corrected` the
+ * experiences whose served value had the R20 correction applied.
+ */
+function makePredictionWithRaw(
+  served: Record<string, number>,
+  raw: Record<string, number>,
+  corrected: string[],
+) {
+  const snapshots = (ids: string[]) => {
+    const out: Record<string, any> = {};
+    for (const id of ids) {
+      out[id] = {
+        experienceId: id,
+        isVirtualQueue: false,
+        waits: Array.from({ length: 24 }, (_, hour) => ({ hour, predictedWaitMinutes: served[id] ?? 0 })),
+      };
+    }
+    return out;
+  };
+  return {
+    getRawForecast: async () => 1.0,
+    getCalibratedForecast: async () => 1.0,
+    getDaySnapshot: vi.fn(async (ids: string[]) => snapshots(ids)),
+    getDaySnapshotWithRaw: vi.fn(async (ids: string[]) => {
+      const rawWaits: Record<string, Record<number, number>> = {};
+      for (const id of ids) {
+        rawWaits[id] = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [h, raw[id] ?? 0]));
+      }
+      return {
+        snapshots: snapshots(ids),
+        rawWaits,
+        correctedExperienceIds: new Set(corrected.filter((id) => ids.includes(id))),
+      };
+    }),
+    getCrowdMultiplier: vi.fn(),
+    getCrowdCalendarDay: vi.fn(),
+    getWaitInsights: vi.fn(),
+  } as unknown as PredictionService;
+}
+
+describe('Feature: crowd-calendar — capture freezes the raw model beside the served value (R20.4, R20.6, R20.7)', () => {
+  it('writes raw_predicted_wait_minutes equal to predicted on every row when nothing is corrected', async () => {
+    const { repo, state } = makeRepo({
+      topExperiences: [
+        { experience_id: EXP_A, park: PARK, peak_baseline: 70 },
+        { experience_id: EXP_B, park: 'EPCOT', peak_baseline: 55 },
+      ],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 52, [EXP_B]: 31 })).runDailyRecompute();
+
+    expect(state.waitForecastLogs).toHaveLength(24);
+    expect(
+      state.waitForecastLogs.every((r) => r.raw_predicted_wait_minutes === r.predicted_wait_minutes),
+    ).toBe(true);
+    expect(state.waitForecastLogs.every((r) => r.raw_error === null)).toBe(true);
+  });
+
+  it('the shadow 3A challenger subtracts raw_bias, not the served bias', async () => {
+    const { repo, state } = makeRepo({
+      waitForecastAccuracies: [accRow({ bias: 2, raw_bias: 6, raw_sample_count: 30 })],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
+
+    const lead1 = state.waitForecastLogs.filter((r) => r.lead_days === 1);
+    expect(lead1.length).toBe(4);
+    // 50 - raw_bias 6 = 44. Reading `bias` (2) would give 48.
+    expect(lead1.every((r) => r.challenger_wait_minutes === 44)).toBe(true);
+  });
+
+  it('gates 3A on raw_sample_count, not the served sample_count', async () => {
+    const { repo, state } = makeRepo({
+      waitForecastAccuracies: [accRow({ sample_count: 40, raw_sample_count: 29 })],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
+
+    const lead1 = state.waitForecastLogs.filter((r) => r.lead_days === 1);
+    expect(lead1.length).toBe(4);
+    expect(lead1.every((r) => r.challenger_wait_minutes === null)).toBe(true);
+  });
+
+  it('at a promoted park logs served and raw separately and writes no shadow 3A', async () => {
+    const { repo, state } = makeRepo({
+      waitForecastAccuracies: [accRow({ raw_bias: 6, raw_sample_count: 30 })],
+    });
+    await makeService(repo, makePredictionWithRaw({ [EXP_A]: 44 }, { [EXP_A]: 50 }, [EXP_A]))
+      .runDailyRecompute();
+
+    expect(state.waitForecastLogs).toHaveLength(12);
+    expect(state.waitForecastLogs.every((r) => r.predicted_wait_minutes === 44)).toBe(true);
+    expect(state.waitForecastLogs.every((r) => r.raw_predicted_wait_minutes === 50)).toBe(true);
+    const lead1 = state.waitForecastLogs.filter((r) => r.lead_days === 1);
+    expect(lead1.every((r) => r.challenger_wait_minutes === null)).toBe(true);
+  });
+
+  it('does not fire Step 4 where 3A is eligible, even though 3A is served and its shadow is absent', async () => {
+    const { repo, state } = makeRepo({
+      waitForecastAccuracies: [accRow({ lead_days: 1, raw_bias: 6, raw_sample_count: 30 })],
+    });
+    repo.getForecastAccuracies = vi.fn(async (park: string) =>
+      park === PARK ? [{ park: PARK, lead_days: 1, mae: 0.2, bias: 0.1, sample_count: 50 }] : [],
+    );
+    await makeService(repo, makePredictionWithRaw({ [EXP_A]: 44 }, { [EXP_A]: 50 }, [EXP_A]))
+      .runDailyRecompute();
+
+    const lead1 = state.waitForecastLogs.filter((r) => r.lead_days === 1);
+    expect(lead1.length).toBe(4);
+    // Neither the 3A shadow (served instead) nor Step 4 (3A is eligible), so
+    // Step 4 cannot wake up on promoted rows. Step 4 still fires on rows with
+    // no 3A row; the MK Step 4 test above pins that.
+    expect(lead1.every((r) => r.challenger_wait_minutes === null)).toBe(true);
+  });
+
+  it('keeps the shadow 3A, from raw_bias, at a non-promoted park in the same run', async () => {
+    const { repo, state } = makeRepo({
+      topExperiences: [
+        { experience_id: EXP_A, park: PARK, peak_baseline: 70 },
+        { experience_id: EXP_B, park: 'EPCOT', peak_baseline: 55 },
+      ],
+      waitForecastAccuracies: [
+        accRow({ experience_id: EXP_A, raw_bias: 6, raw_sample_count: 30 }),
+        accRow({ experience_id: EXP_B, bias: 1, raw_bias: 5, raw_sample_count: 30 }),
+      ],
+    });
+    await makeService(
+      repo,
+      makePredictionWithRaw({ [EXP_A]: 44, [EXP_B]: 40 }, { [EXP_A]: 50, [EXP_B]: 40 }, [EXP_A]),
+    ).runDailyRecompute();
+
+    const epcotLead1 = state.waitForecastLogs.filter((r) => r.experience_id === EXP_B && r.lead_days === 1);
+    expect(epcotLead1.length).toBe(4);
+    expect(epcotLead1.every((r) => r.predicted_wait_minutes === 40)).toBe(true);
+    expect(epcotLead1.every((r) => r.raw_predicted_wait_minutes === 40)).toBe(true);
+    // 40 - raw_bias 5 = 35.
+    expect(epcotLead1.every((r) => r.challenger_wait_minutes === 35)).toBe(true);
+    const mkLead1 = state.waitForecastLogs.filter((r) => r.experience_id === EXP_A && r.lead_days === 1);
+    expect(mkLead1.every((r) => r.challenger_wait_minutes === null)).toBe(true);
   });
 });
 
@@ -548,6 +729,9 @@ describe('Feature: crowd-calendar — reconcileWaitForecasts scores against the 
           challenger_mae: null,
           challenger_bias: null,
           challenger_sample_count: 0,
+          raw_mae: 4,
+          raw_bias: 0,
+          raw_sample_count: 10,
         },
       ],
     });
@@ -633,6 +817,57 @@ describe('Feature: crowd-calendar — reconcileWaitForecasts scores against the 
       expect(acc.challenger_bias).toBeNull();
       expect(acc.challenger_sample_count).toBe(0);
       expect(state.reconciliationUpdates[0]!.challenger_error).toBeNull();
+    });
+  });
+
+  describe('raw model scoring (R20.5, R20.6)', () => {
+    it('writes raw_error and feeds the raw tally from it, not from the served error', async () => {
+      const { repo, state } = makeRepo({
+        pendingLogs: [pendingLog({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 50 })],
+        archiveHours: [archiveHour(38)],
+      });
+      await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
+
+      const update = state.reconciliationUpdates[0]!;
+      expect(update.error).toBeCloseTo(6, 6);      // served 44 - 38
+      expect(update.raw_error).toBeCloseTo(12, 6); // raw 50 - 38
+
+      const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+      expect(acc.bias).toBeCloseTo(6, 6);
+      expect(acc.sample_count).toBe(1);
+      // Fed the served error, this would be 6 and the correction would decay.
+      expect(acc.raw_bias).toBeCloseTo(12, 6);
+      expect(acc.raw_mae).toBeCloseTo(12, 6);
+      expect(acc.raw_sample_count).toBe(1);
+    });
+
+    it('EMAs the raw tally with its own sample count', async () => {
+      const { repo, state } = makeRepo({
+        pendingLogs: [pendingLog({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 50 })],
+        archiveHours: [archiveHour(38)],
+        waitForecastAccuracies: [accRow({ mae: 3, bias: 1, sample_count: 40, raw_mae: 8, raw_bias: 8, raw_sample_count: 10 })],
+      });
+      await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
+
+      const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+      const served = 2 / (40 + 2);
+      const raw = 2 / (10 + 2);
+      expect(acc.bias).toBeCloseTo(1 + served * (6 - 1), 6);
+      expect(acc.sample_count).toBe(41);
+      expect(acc.raw_bias).toBeCloseTo(8 + raw * (12 - 8), 6);
+      expect(acc.raw_sample_count).toBe(11);
+    });
+
+    it('falls back to the served prediction for a legacy row with no raw value', async () => {
+      const { repo, state } = makeRepo({
+        pendingLogs: [pendingLog({ predicted_wait_minutes: 50, raw_predicted_wait_minutes: null })],
+        archiveHours: [archiveHour(38)],
+      });
+      await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
+
+      const update = state.reconciliationUpdates[0]!;
+      expect(update.raw_error).toBeCloseTo(12, 6);
+      expect(update.raw_error).toBe(update.error);
     });
   });
 });

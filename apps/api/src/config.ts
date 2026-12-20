@@ -24,6 +24,11 @@ import {
   parseReminderLeads,
   parseClockMinutes,
 } from './services/tripBooking/reminderConfig.js';
+import type { Park } from '@dwt/shared';
+import {
+  WAIT_BIAS_ELIGIBLE_PARKS,
+  parseWaitBiasServedParks,
+} from './services/intelligence/waitBiasConfig.js';
 
 // ---------------------------------------------------------------------------
 // Env schema
@@ -221,6 +226,11 @@ const envSchema = z.object({
 
   // Directory for historical crowd seed HTML files (Task 7.2)
   CROWD_SEED_DIR: z.string().default('seed-data/crowd/'),
+
+  // crowd-calendar R20.3: parks served the Step 3A wait bias correction.
+  // Comma-separated theme-park names; unset = Magic Kingdom,Hollywood Studios;
+  // empty = none. Validated in superRefine.
+  WAIT_BIAS_SERVED_PARKS: z.string().optional(),
 
   // ---------------------------------------------------------------------------
   // Lightning Lane prices (trip-budget spec, task 6.4)
@@ -426,6 +436,15 @@ const envSchema = z.object({
     .default(5000),
 })
   .superRefine((data, ctx) => {
+    const waitBiasParks = parseWaitBiasServedParks(data.WAIT_BIAS_SERVED_PARKS);
+    if (!waitBiasParks.ok) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['WAIT_BIAS_SERVED_PARKS'],
+        message: `WAIT_BIAS_SERVED_PARKS has unknown park(s) "${waitBiasParks.invalid.join(', ')}"; use a comma-separated list of: ${WAIT_BIAS_ELIGIBLE_PARKS.join(', ')} (empty = none)`,
+      });
+    }
+
     if (data.TRIP_BOOKING_CRON_SECRET) {
       const trimmedSecret = data.TRIP_BOOKING_CRON_SECRET.trim();
       const trimmedSampling = data.SAMPLING_CRON_SECRET?.trim();
@@ -807,6 +826,11 @@ export interface AppConfig {
   readonly intelligence: {
     readonly samplingCronSecret: string;
     readonly crowdSeedDir: string;
+    /**
+     * crowd-calendar R20.3: parks served the Step 3A wait bias correction.
+     * Optional so hand-built test configs stay valid; `loadConfig` always sets it.
+     */
+    readonly waitBiasServedParks?: readonly Park[];
   };
   readonly pins: {
     readonly reconcileCronSecret: string;
@@ -1076,6 +1100,11 @@ export function loadConfig(
     intelligence: { 
       samplingCronSecret: data.SAMPLING_CRON_SECRET,
       crowdSeedDir: data.CROWD_SEED_DIR,
+      waitBiasServedParks: (() => {
+        const p = parseWaitBiasServedParks(data.WAIT_BIAS_SERVED_PARKS);
+        // superRefine already rejected an invalid value, so `ok` is true here.
+        return p.ok ? p.parks : [];
+      })(),
     },
     pins: {
       reconcileCronSecret: data.PIN_RECONCILE_CRON_SECRET,

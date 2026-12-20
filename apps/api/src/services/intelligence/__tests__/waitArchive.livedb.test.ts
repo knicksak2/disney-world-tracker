@@ -366,6 +366,8 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
       observed_wait_minutes: null,
       error: null,
       challenger_error: null,
+      raw_predicted_wait_minutes: 52,
+      raw_error: null,
       ...overrides,
     } as any;
   }
@@ -373,7 +375,8 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
   async function rows() {
     const res = await testPool.query(
       `SELECT date::text AS date, hour, lead_days, predicted_wait_minutes, forecasted_at,
-              challenger_wait_minutes, observed_wait_minutes, error, challenger_error
+              challenger_wait_minutes, observed_wait_minutes, error, challenger_error,
+              raw_predicted_wait_minutes, raw_error
        FROM wait_forecast_log WHERE experience_id = $1 ORDER BY lead_days, hour`,
       [expId],
     );
@@ -477,6 +480,7 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
         observed_wait_minutes: 38,
         error: 14,
         challenger_error: null,
+        raw_error: 14,
       },
     ]);
 
@@ -484,6 +488,58 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
     expect(r[0]!.predicted_wait_minutes).toBeCloseTo(52, 4);
     expect(r[0]!.observed_wait_minutes).toBeCloseTo(38, 4);
     expect(r[0]!.error).toBeCloseTo(14, 4);
+  });
+
+  // R20.4: the raw model value is frozen with the served one.
+  it('stores raw_predicted_wait_minutes and does NOT overwrite it on a repeat capture', async () => {
+    await repo.upsertWaitForecastLogs([
+      log({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 50 }),
+    ]);
+    await repo.upsertWaitForecastLogs([
+      log({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 61, challenger_wait_minutes: 40 }),
+    ]);
+
+    const r = await rows();
+    expect(r).toHaveLength(1);
+    expect(r[0]!.predicted_wait_minutes).toBeCloseTo(44, 4);
+    expect(r[0]!.raw_predicted_wait_minutes).toBeCloseTo(50, 4);
+    expect(r[0]!.raw_error).toBeNull();
+  });
+
+  // R20.5: reconcile scores the raw model without touching the frozen values.
+  it('reconciliation writes raw_error and leaves raw_predicted_wait_minutes unchanged', async () => {
+    await repo.upsertWaitForecastLogs([
+      log({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 50 }),
+    ]);
+
+    await repo.updateWaitForecastReconciliation([
+      {
+        experience_id: expId,
+        date: TARGET,
+        hour: 13,
+        lead_days: 7,
+        observed_wait_minutes: 38,
+        error: 6,
+        challenger_error: null,
+        raw_error: 12,
+      },
+    ]);
+
+    const r = await rows();
+    expect(r[0]!.predicted_wait_minutes).toBeCloseTo(44, 4);
+    expect(r[0]!.raw_predicted_wait_minutes).toBeCloseTo(50, 4);
+    expect(r[0]!.error).toBeCloseTo(6, 4);
+    expect(r[0]!.raw_error).toBeCloseTo(12, 4);
+  });
+
+  it('getWaitForecastLogsToReconcile returns the raw prediction', async () => {
+    await repo.upsertWaitForecastLogs([
+      log({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 50 }),
+    ]);
+    const pending = await repo.getWaitForecastLogsToReconcile(TARGET);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.raw_predicted_wait_minutes).toBeCloseTo(50, 4);
+    expect(pending[0]!.raw_error).toBeNull();
   });
 
   it('returns only unreconciled rows on or before the requested date', async () => {
@@ -508,6 +564,7 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
         observed_wait_minutes: 40,
         error: 12,
         challenger_error: null,
+        raw_error: 12,
       },
     ]);
     expect(
@@ -530,6 +587,7 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
         observed_wait_minutes: 40,
         error: 12,
         challenger_error: null,
+        raw_error: 12,
       },
     ]);
 
@@ -554,6 +612,9 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
         challenger_mae: 6.5,
         challenger_bias: 0.25,
         challenger_sample_count: 12,
+        raw_mae: 9.5,
+        raw_bias: 4.25,
+        raw_sample_count: 40,
       },
     ]);
 
@@ -563,6 +624,25 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
     expect(accs[0]!.sample_count).toBe(40);
     expect(accs[0]!.challenger_mae).toBeCloseTo(6.5, 4);
     expect(accs[0]!.challenger_sample_count).toBe(12);
+    expect(accs[0]!.raw_mae).toBeCloseTo(9.5, 4);
+    expect(accs[0]!.raw_bias).toBeCloseTo(4.25, 4);
+    expect(accs[0]!.raw_sample_count).toBe(40);
+
+    // R20.5: the raw tally is updated on conflict, independently of the served one.
+    await repo.upsertWaitForecastAccuracies([
+      {
+        ...accs[0]!,
+        raw_mae: 11,
+        raw_bias: 7.5,
+        raw_sample_count: 41,
+      },
+    ]);
+    const after = await repo.getWaitForecastAccuracies([expId]);
+    expect(after[0]!.raw_mae).toBeCloseTo(11, 4);
+    expect(after[0]!.raw_bias).toBeCloseTo(7.5, 4);
+    expect(after[0]!.raw_sample_count).toBe(41);
+    expect(after[0]!.bias).toBeCloseTo(-1.5, 4);
+    expect(after[0]!.sample_count).toBe(40);
   });
 
   describe('getTopExperiencesByBaseline (R18.2)', () => {

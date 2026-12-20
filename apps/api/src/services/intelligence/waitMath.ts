@@ -38,12 +38,17 @@ export function emaVariance(
 export const WAIT_BIAS_CORRECTION_BOUND_MINUTES = 15;
 
 /**
- * Shadow bias-correction challenger (R18.10): the served `predicted` minus a
+ * Step 3A bias correction (R18.10, R20): the raw model `predicted` minus a
  * measured per-`(experience_id, lead_days)` bias, clamped to
  * `+/-WAIT_BIAS_CORRECTION_BOUND_MINUTES` and floored at `0` (a wait can't be
  * negative, so this floors rather than clamping to a ratio band like the
- * crowd-side sibling). Never called on the served prediction path — only used
- * to populate the shadow `challenger_wait_minutes` column.
+ * crowd-side sibling).
+ *
+ * Two callers: the shadow `challenger_wait_minutes` column at parks where the
+ * correction is not served (R18.10), and, through
+ * {@link servedWaitWithBiasCorrection}, the SERVED prediction at the parks in
+ * `WAIT_BIAS_SERVED_PARKS` (R20). In both cases `biasMinutes` must be the RAW
+ * model's bias (`wait_forecast_accuracy.raw_bias`), never the served bias.
  */
 export function applyWaitBiasCorrection(predicted: number, biasMinutes: number): number {
   const clamped = Math.max(
@@ -51,6 +56,54 @@ export function applyWaitBiasCorrection(predicted: number, biasMinutes: number):
     Math.min(WAIT_BIAS_CORRECTION_BOUND_MINUTES, biasMinutes),
   );
   return Math.max(0, predicted - clamped);
+}
+
+/**
+ * R18: lead times at which wait predictions are frozen for scoring.
+ *
+ * Shorter than the crowd forecast's `[30, 14, 7, 3, 1]` because wait predictions
+ * are consumed for touring decisions days out, not a month out, and because a
+ * 30-day-old wait prediction would be scored against a model that has since
+ * re-learned the ride's shape several times over.
+ */
+export const WAIT_FORECAST_LEAD_DAYS = [7, 3, 1] as const;
+
+/**
+ * R18.10 (Step 3A of the 2026-10-08 bias-vs-lag runbook): minimum scored
+ * sample count before a measured per-`(experience_id, lead_days)` bias is
+ * trusted enough to drive the correction (shadow or, under R20, served).
+ * Reuses R15's existing `TIER1_RELIABILITY_THRESHOLD` reliability bar (also
+ * 30) rather than inventing a new one. Compared against `raw_sample_count`.
+ */
+export const WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER = 30;
+
+/**
+ * R20.1: maps an arbitrary lead (whole WDW calendar days, floored at 0) onto
+ * the nearest tracked lead in {@link WAIT_FORECAST_LEAD_DAYS}, ties going to
+ * the shorter lead. Accuracy is only scored at the tracked leads, so the served
+ * path needs this to pick a bias row: 0->1, 2->1, 5->3, 6+->7. At a tracked
+ * lead it is the identity, so served eligibility equals capture eligibility.
+ */
+export function nearestTrackedLeadDays(leadDays: number): number {
+  const lead = Number.isFinite(leadDays) ? Math.max(0, leadDays) : 0;
+  let best: number = WAIT_FORECAST_LEAD_DAYS[0];
+  for (const candidate of WAIT_FORECAST_LEAD_DAYS) {
+    const d = Math.abs(candidate - lead);
+    const bestD = Math.abs(best - lead);
+    if (d < bestD || (d === bestD && candidate < best)) best = candidate;
+  }
+  return best;
+}
+
+/**
+ * R20.1: the served wait at a promoted park. A raw value of 0 (closed hour or
+ * no data) stays 0 so the correction never invents a wait; otherwise the
+ * Step 3A correction is applied and rounded so served values stay whole
+ * minutes, as they are everywhere else. `|result - raw| <= 15` always.
+ */
+export function servedWaitWithBiasCorrection(rawWaitMinutes: number, biasMinutes: number): number {
+  if (!(rawWaitMinutes > 0)) return rawWaitMinutes;
+  return Math.max(0, Math.round(applyWaitBiasCorrection(rawWaitMinutes, biasMinutes)));
 }
 
 /**

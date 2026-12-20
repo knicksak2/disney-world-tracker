@@ -85,6 +85,14 @@ services:
         sync: false
       - key: ADMIN_PANEL_PASSWORD
         sync: false
+      # WAIT_BIAS_SERVED_PARKS (crowd-calendar R20) is OPTIONAL and deliberately has no
+      # `- key:` entry here. It lists the parks served the per-ride wait bias correction,
+      # comma-separated (e.g. "Magic Kingdom,Hollywood Studios"). Unset = the code default,
+      # Magic Kingdom and Hollywood Studios. Set it to an empty value to turn the correction
+      # off everywhere (rollback). An unknown park name fails startup with a ConfigError,
+      # and Render keeps the previous instance live. Change it in the Render dashboard and
+      # restart; no deploy needed. It is not a blueprint value because a blueprint sync
+      # could overwrite a dashboard edit.
       # Photo uploads pipeline (photo-uploads spec)
       - key: PHOTOS_ENABLED
         value: "false"

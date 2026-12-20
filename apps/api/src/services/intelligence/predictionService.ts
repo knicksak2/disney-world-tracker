@@ -1,8 +1,16 @@
-import type { IntelligenceRepo, ShowTimePatternRow } from './IntelligenceRepo.js';
+import type { IntelligenceRepo, ShowTimePatternRow, WaitForecastAccuracyRow } from './IntelligenceRepo.js';
 import type { WeatherClient } from './weatherClient.js';
 import { createLogger } from '../../logger.js';
 import { wdwToday, wdwMinutesFromMidnight } from '../trips/wdwClock.js';
-import { selectTier, crowdMultiplier, weatherAdjustment, displayLevel } from './waitMath.js';
+import {
+  selectTier,
+  crowdMultiplier,
+  weatherAdjustment,
+  displayLevel,
+  nearestTrackedLeadDays,
+  servedWaitWithBiasCorrection,
+  WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER,
+} from './waitMath.js';
 import { forecastIndex, selectComparableIndices } from './crowdForecast.js';
 import { applyBiasCorrection } from './calibration.js';
 import { seasonalPrior } from './seasonalPrior.js';
@@ -24,10 +32,35 @@ export interface PredictionServiceDeps {
    * failure (R4.4's existing best-effort/fallback convention).
    */
   liveService?: ThemeParksLiveService;
+  /**
+   * crowd-calendar R20.3: parks whose SERVED waits get the Step 3A per-ride
+   * bias correction (`config.intelligence.waitBiasServedParks`). Defaults to
+   * none, so a service built without it serves the raw model everywhere.
+   */
+  waitBiasServedParks?: readonly string[];
+}
+
+/**
+ * R20.4: a day snapshot plus the uncorrected model value behind every served
+ * hour, so capture can freeze both. Internal; never on the wire.
+ */
+export interface DaySnapshotWithRaw {
+  /** Exactly what `getDaySnapshot` returns (the served values). */
+  snapshots: Record<string, WaitSnapshot>;
+  /** Uncorrected model wait per experience and hour, before R4.5 live substitution. */
+  rawWaits: Record<string, Record<number, number>>;
+  /** Experiences whose served waits had the R20 bias correction applied. */
+  correctedExperienceIds: ReadonlySet<string>;
 }
 
 export interface PredictionService {
   getDaySnapshot(experienceIds: string[], park: string, date: Date): Promise<Record<string, WaitSnapshot>>;
+  /**
+   * R20.4: `getDaySnapshot` plus the raw model values and which experiences
+   * were corrected. Optional on the interface so structural fakes stay valid;
+   * the real service always provides it.
+   */
+  getDaySnapshotWithRaw?(experienceIds: string[], park: string, date: Date): Promise<DaySnapshotWithRaw>;
   getCrowdMultiplier(park: string, date: Date): Promise<number>;
   getCrowdCalendarDay(park: string, date: Date): Promise<CrowdCalendarDayDTO>;
   /**
@@ -53,6 +86,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
   const { repo } = deps;
   const logger = deps.logger ?? createLogger();
   const clock = deps.now ?? (() => new Date());
+  const waitBiasServedParks = new Set(deps.waitBiasServedParks ?? []);
 
   /**
    * Computes the raw continuous forecast ratio for a park+date.
@@ -196,7 +230,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
     }
   }
 
-  return {
+  const service: PredictionService & Required<Pick<PredictionService, 'getDaySnapshotWithRaw'>> = {
     async getRawForecast(park: string, date: Date): Promise<number> {
       return computeRawForecast(park, date);
     },
@@ -226,7 +260,13 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
     },
 
     async getDaySnapshot(experienceIds: string[], park: string, date: Date): Promise<Record<string, WaitSnapshot>> {
-      if (experienceIds.length === 0) return {};
+      return (await service.getDaySnapshotWithRaw(experienceIds, park, date)).snapshots;
+    },
+
+    async getDaySnapshotWithRaw(experienceIds: string[], park: string, date: Date): Promise<DaySnapshotWithRaw> {
+      const rawWaits: Record<string, Record<number, number>> = {};
+      const correctedExperienceIds = new Set<string>();
+      if (experienceIds.length === 0) return { snapshots: {}, rawWaits, correctedExperienceIds };
       
       const targetDateStr = date.toISOString().split('T')[0]!;
       const targetDateEastern = new Date(`${targetDateStr}T12:00:00-04:00`);
@@ -241,6 +281,11 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       const snapshotClockDateStr = wdwToday(snapshotClock);
       const isTodayWithLive = Boolean(deps.liveService && targetDateStr === snapshotClockDateStr);
 
+      // R20.2: a park not in WAIT_BIAS_SERVED_PARKS makes no extra read and
+      // serves exactly what it served before R20.
+      const biasPromoted =
+        waitBiasServedParks.has(park) && typeof repo.getWaitForecastAccuracies === 'function';
+
       const [
         rawForecast,
         shapes,
@@ -250,6 +295,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
         dailyRows,
         patternRows,
         liveResults,
+        waitAccuracies,
       ] = await Promise.all([
         computeRawForecast(park, date),
         repo.getRideShapes(experienceIds),
@@ -285,7 +331,38 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
               return results;
             })()
           : Promise.resolve([] as ReadonlyArray<readonly [string, null]>),
+        // R20.1: best effort. A failed read serves the raw model, never an error.
+        biasPromoted
+          ? Promise.resolve()
+              .then(() => repo.getWaitForecastAccuracies(experienceIds))
+              .catch((err: unknown) => {
+                logger.warn?.({ err, park }, 'Could not read wait forecast accuracy for the served bias correction (R20)');
+                return [] as WaitForecastAccuracyRow[];
+              })
+          : Promise.resolve([] as WaitForecastAccuracyRow[]),
       ]);
+
+      // R20.1: the bias row is keyed by the nearest tracked lead, in WDW
+      // calendar days (so served eligibility equals capture's at leads 1/3/7).
+      const biasLeadDays = nearestTrackedLeadDays(
+        Math.max(
+          0,
+          Math.round(
+            (Date.parse(`${targetDateStr}T00:00:00Z`) - Date.parse(`${snapshotClockDateStr}T00:00:00Z`)) / 86400000,
+          ),
+        ),
+      );
+      const rawBiasByExp = new Map<string, number>();
+      for (const a of waitAccuracies) {
+        if (
+          a.lead_days === biasLeadDays &&
+          a.raw_sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER &&
+          typeof a.raw_bias === 'number' &&
+          Number.isFinite(a.raw_bias)
+        ) {
+          rawBiasByExp.set(a.experience_id, a.raw_bias);
+        }
+      }
 
       const multiplier = crowdMultiplier(rawForecast, 1.0);
 
@@ -355,6 +432,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
 
         // Look up per-experience weather sensitivity from the real table
         const sensitivity = weatherSensMap.get(id) ?? null;
+        const rawBias = rawBiasByExp.get(id);
 
         const waits: { hour: number, predictedWaitMinutes: number, singleRiderWaitMinutes?: number }[] = [];
         for (let h = 0; h < 24; h++) {
@@ -393,8 +471,17 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
           if (shapeH && shapeH.sr_avg_wait_minutes != null) {
             entry.singleRiderWaitMinutes = Math.max(0, Math.round(shapeH.sr_avg_wait_minutes * multiplier * wAdj));
           }
+          // R20.1: record the raw model value, then serve the Step 3A
+          // correction where this ride's raw bias is trusted. Single-rider
+          // waits are not corrected. Runs before R4.5, so a live reading
+          // substituted below is never corrected.
+          (rawWaits[id] ??= {})[h] = entry.predictedWaitMinutes;
+          if (rawBias !== undefined) {
+            entry.predictedWaitMinutes = servedWaitWithBiasCorrection(entry.predictedWaitMinutes, rawBias);
+          }
           waits.push(entry);
         }
+        if (rawBias !== undefined) correctedExperienceIds.add(id);
 
         // R4.5: same-day current-hour live wait substitution. The park-wide
         // R4.3 correction above can move in the OPPOSITE direction from one
@@ -461,7 +548,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
         };
       }
       
-      return result;
+      return { snapshots: result, rawWaits, correctedExperienceIds };
     },
 
     async getCrowdCalendarDay(park: string, date: Date): Promise<CrowdCalendarDayDTO> {
@@ -823,4 +910,5 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       };
     }
   };
+  return service;
 }

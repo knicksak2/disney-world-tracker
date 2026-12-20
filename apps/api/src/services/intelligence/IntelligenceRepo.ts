@@ -43,17 +43,35 @@ export interface WaitForecastLogRow {
   observed_wait_minutes: number | null;
   error: number | null;
   challenger_error: number | null;
+  /**
+   * R20.4: the uncorrected model output, frozen with `predicted_wait_minutes`.
+   * Equals it at parks not served the wait bias correction. NULL on rows
+   * captured before migration 0082.
+   */
+  raw_predicted_wait_minutes: number | null;
+  /** R20.5: `raw_predicted_wait_minutes - observed` (falls back to predicted when raw is NULL). */
+  raw_error: number | null;
 }
 
 export interface WaitForecastAccuracyRow {
   experience_id: string;
   lead_days: number;
+  /** Served model tally, scored from `error` (R18.4). */
   mae: number;
   bias: number;
   sample_count: number;
   challenger_mae: number | null;
   challenger_bias: number | null;
   challenger_sample_count: number;
+  /**
+   * R20.5/R20.6: the uncorrected model's tally, scored from `raw_error`.
+   * `raw_bias` (gated on `raw_sample_count >= 30`) is the ONLY input to the
+   * served and shadow wait bias correction, so the correction cannot cancel
+   * itself by shrinking the error it is measured on.
+   */
+  raw_mae: number | null;
+  raw_bias: number | null;
+  raw_sample_count: number;
 }
 
 export interface RideShapeRow {
@@ -686,6 +704,10 @@ export class IntelligenceRepo {
    * challenger, and never nulls one out. Previously a same-day re-run
    * overwrote the challenger with one derived from a different served value,
    * leaving ~26% of batches unpaired (2026-11-10 runbook, anomaly 1).
+   *
+   * R20.4: `raw_predicted_wait_minutes` is frozen WITH `predicted_wait_minutes`
+   * (inserted once, absent from the UPDATE clause), so the raw model output a
+   * served corrected value came from can never be rewritten by a later run.
    */
   async upsertWaitForecastLogs(rows: WaitForecastLogRow[]): Promise<void> {
     if (rows.length === 0) return;
@@ -695,11 +717,13 @@ export class IntelligenceRepo {
     );
     await this.pool.query(
       `INSERT INTO wait_forecast_log (
-         experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes
+         experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes,
+         raw_predicted_wait_minutes
        )
        SELECT * FROM unnest(
-         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::timestamptz[], $7::real[]
-       ) AS t(experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes)
+         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::timestamptz[], $7::real[], $8::real[]
+       ) AS t(experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes,
+              raw_predicted_wait_minutes)
        ON CONFLICT (experience_id, date, hour, lead_days) DO UPDATE SET
          challenger_wait_minutes = EXCLUDED.challenger_wait_minutes
        WHERE wait_forecast_log.challenger_wait_minutes IS NULL
@@ -713,6 +737,7 @@ export class IntelligenceRepo {
         deduped.map(r => r.predicted_wait_minutes),
         deduped.map(r => r.forecasted_at),
         deduped.map(r => r.challenger_wait_minutes ?? null),
+        deduped.map(r => r.raw_predicted_wait_minutes ?? null),
       ],
     );
   }
@@ -721,7 +746,8 @@ export class IntelligenceRepo {
   async getWaitForecastLogsToReconcile(beforeDate: Date): Promise<WaitForecastLogRow[]> {
     const res = await this.pool.query(
       `SELECT experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at,
-              challenger_wait_minutes, observed_wait_minutes, error, challenger_error
+              challenger_wait_minutes, observed_wait_minutes, error, challenger_error,
+              raw_predicted_wait_minutes, raw_error
        FROM wait_forecast_log
        WHERE observed_wait_minutes IS NULL AND date <= $1`,
       [toDateKey(beforeDate)],
@@ -742,6 +768,8 @@ export class IntelligenceRepo {
       observed_wait_minutes: number;
       error: number;
       challenger_error: number | null;
+      /** R20.5: error of the uncorrected model on the same observed value. */
+      raw_error: number;
     }>,
   ): Promise<void> {
     if (rows.length === 0) return;
@@ -753,10 +781,11 @@ export class IntelligenceRepo {
       `UPDATE wait_forecast_log AS w SET
          observed_wait_minutes = t.observed_wait_minutes,
          error = t.error,
-         challenger_error = t.challenger_error
+         challenger_error = t.challenger_error,
+         raw_error = t.raw_error
        FROM unnest(
-         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::real[], $7::real[]
-       ) AS t(experience_id, date, hour, lead_days, observed_wait_minutes, error, challenger_error)
+         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::real[], $7::real[], $8::real[]
+       ) AS t(experience_id, date, hour, lead_days, observed_wait_minutes, error, challenger_error, raw_error)
        WHERE w.experience_id = t.experience_id
          AND w.date = t.date
          AND w.hour = t.hour
@@ -769,6 +798,7 @@ export class IntelligenceRepo {
         deduped.map(r => r.observed_wait_minutes),
         deduped.map(r => r.error),
         deduped.map(r => r.challenger_error ?? null),
+        deduped.map(r => r.raw_error),
       ],
     );
   }
@@ -788,19 +818,25 @@ export class IntelligenceRepo {
     await this.pool.query(
       `INSERT INTO wait_forecast_accuracy (
          experience_id, lead_days, mae, bias, sample_count,
-         challenger_mae, challenger_bias, challenger_sample_count
+         challenger_mae, challenger_bias, challenger_sample_count,
+         raw_mae, raw_bias, raw_sample_count
        )
        SELECT * FROM unnest(
-         $1::uuid[], $2::int[], $3::real[], $4::real[], $5::int[], $6::real[], $7::real[], $8::int[]
+         $1::uuid[], $2::int[], $3::real[], $4::real[], $5::int[], $6::real[], $7::real[], $8::int[],
+         $9::real[], $10::real[], $11::int[]
        ) AS t(experience_id, lead_days, mae, bias, sample_count,
-              challenger_mae, challenger_bias, challenger_sample_count)
+              challenger_mae, challenger_bias, challenger_sample_count,
+              raw_mae, raw_bias, raw_sample_count)
        ON CONFLICT (experience_id, lead_days) DO UPDATE SET
          mae = EXCLUDED.mae,
          bias = EXCLUDED.bias,
          sample_count = EXCLUDED.sample_count,
          challenger_mae = EXCLUDED.challenger_mae,
          challenger_bias = EXCLUDED.challenger_bias,
-         challenger_sample_count = EXCLUDED.challenger_sample_count`,
+         challenger_sample_count = EXCLUDED.challenger_sample_count,
+         raw_mae = EXCLUDED.raw_mae,
+         raw_bias = EXCLUDED.raw_bias,
+         raw_sample_count = EXCLUDED.raw_sample_count`,
       [
         deduped.map(r => r.experience_id),
         deduped.map(r => r.lead_days),
@@ -810,6 +846,9 @@ export class IntelligenceRepo {
         deduped.map(r => r.challenger_mae ?? null),
         deduped.map(r => r.challenger_bias ?? null),
         deduped.map(r => r.challenger_sample_count ?? 0),
+        deduped.map(r => r.raw_mae ?? null),
+        deduped.map(r => r.raw_bias ?? null),
+        deduped.map(r => r.raw_sample_count ?? 0),
       ],
     );
   }

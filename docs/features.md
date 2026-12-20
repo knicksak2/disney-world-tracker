@@ -2,7 +2,7 @@
 
 What the app does, grouped by area, with where each feature lives and which spec owns it. This is a map, not a spec. The specs in `.kiro/specs/` are the source of truth for exact behavior.
 
-**Snapshot:** commit `8011d9f` (2026-12-18). 52 specs, 81 API migrations.
+**Snapshot:** commit `d1830df` (2026-12-19). 52 specs, 82 API migrations.
 
 **Keeping it current:** update this file in the same change that ships, removes or re-statuses a feature (rule in `.kiro/steering/tech-conventions.md`, "Keep `docs/features.md` current"). Bump the snapshot line when you do.
 
@@ -42,7 +42,7 @@ Defined in `apps/mobile/src/navigation/`.
 | Restaurant menus | Partial | Menu screen with entrées, desserts and a summary card. Three tasks open. | `MenuScreen`, `MenuSummaryCard` | `restaurant-menu-display` |
 | Live Waits | Shipped | Live standby waits per park. | `LiveWaitsScreen`, `intelligence/` and `live/` routes | `experience-live-details` |
 | Crowd Calendar | Shipped | Predicted busyness per park per day, best day to visit, park hours and events. Its `tasks.md` is unchecked but the screen, routes, prediction service and admin accuracy pages all exist, so the checkboxes are stale. | `CrowdCalendarScreen`, `services/intelligence/` | `crowd-calendar` |
-| Wait forecasting | Shipped | Learns wait shapes by ride, hour, season and weather. Scores its own forecasts and runs shadow challenger models. Driven by `POST /internal/sampling/run`. | `services/intelligence/`, admin "intelligence" pages | `crowd-calendar` |
+| Wait forecasting | Shipped | Learns wait shapes by ride, hour, season and weather. Serves a per-ride bias correction at the parks in `WAIT_BIAS_SERVED_PARKS` (default Magic Kingdom and Hollywood Studios), scores both the served and the raw (uncorrected) model, and runs shadow challenger models at the other parks. Driven by `POST /internal/sampling/run`. | `services/intelligence/`, admin "intelligence" pages | `crowd-calendar` |
 | Ride identity aliases | Not built | Would pool wait history for one physical ride that appears as several upstream entities (Soarin' film swaps). No migration or code found. | none | `ride-identity-aliases` (0 of 16 tasks done) |
 
 ## 2. Logging, favorites and stats

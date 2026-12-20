@@ -21,6 +21,10 @@ import {
   applyWaitBiasCorrection,
   WAIT_BIAS_CORRECTION_BOUND_MINUTES,
   crowdMultiplierVariant,
+  nearestTrackedLeadDays,
+  servedWaitWithBiasCorrection,
+  WAIT_FORECAST_LEAD_DAYS,
+  WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER,
 } from '../waitMath.js';
 import { forecastIndex } from '../crowdForecast.js';
 import { updateAccuracy, applyBiasCorrection } from '../calibration.js';
@@ -868,6 +872,60 @@ describe('Feature: crowd-calendar', () => {
           }
         ),
         { numRuns: 100 }
+      );
+    });
+  });
+
+  // R20.1: the served path picks its bias row by the nearest tracked lead.
+  describe('nearestTrackedLeadDays (R20.1)', () => {
+    it.each([
+      [0, 1], [1, 1], [2, 1], [3, 3], [4, 3], [5, 3], [6, 7], [7, 7], [30, 7], [-2, 1],
+    ])('maps lead %i to tracked lead %i (ties go to the shorter lead)', (lead, expected) => {
+      expect(nearestTrackedLeadDays(lead)).toBe(expected);
+    });
+
+    it('tracks exactly the capture leads', () => {
+      expect([...WAIT_FORECAST_LEAD_DAYS]).toEqual([7, 3, 1]);
+      expect(WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER).toBe(30);
+    });
+  });
+
+  describe('servedWaitWithBiasCorrection (R20.1)', () => {
+    it.each([
+      [0, -10, 0],
+      [50, 6, 44],
+      [60, 50, 45],
+      [5, 10, 0],
+      [40, 2.4, 38],
+    ])('raw %d with raw_bias %d serves %d', (raw, bias, expected) => {
+      expect(servedWaitWithBiasCorrection(raw, bias)).toBe(expected);
+    });
+  });
+
+  // Feature: crowd-calendar, Property 26: Served wait bias correction is bounded, park-scoped, and leaves non-promoted parks identical
+  describe('Property 26: servedWaitWithBiasCorrection is a bounded whole-minute correction that keeps 0 at 0', () => {
+    it('is an integer, keeps 0 at 0, stays within +/-15 of raw, and equals max(0, round(raw - clamp(bias)))', () => {
+      fc.assert(
+        fc.property(
+          fc.integer({ min: 0, max: 300 }),
+          fc.double({ min: -100, max: 100, noNaN: true }),
+          (raw, bias) => {
+            const result = servedWaitWithBiasCorrection(raw, bias);
+            expect(Number.isInteger(result)).toBe(true);
+            if (raw === 0) {
+              expect(result).toBe(0);
+              return;
+            }
+            expect(result).toBeGreaterThanOrEqual(0);
+            expect(Math.abs(result - raw)).toBeLessThanOrEqual(WAIT_BIAS_CORRECTION_BOUND_MINUTES);
+            const clamped = Math.max(
+              -WAIT_BIAS_CORRECTION_BOUND_MINUTES,
+              Math.min(WAIT_BIAS_CORRECTION_BOUND_MINUTES, bias),
+            );
+            expect(result).toBe(Math.max(0, Math.round(raw - clamped)));
+          }
+        ),
+        { numRuns: 200 }
       );
     });
   });
