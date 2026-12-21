@@ -17,6 +17,7 @@ import { seasonalPrior } from './seasonalPrior.js';
 import {
   buildForecastFeatures,
   effectiveSeasonalPrior,
+  isCurrentCrowdModelVersion,
   scheduleDateKey,
   TYPICAL_INPUT_WINDOW_DAYS,
 } from './crowdFactorInputs.js';
@@ -206,7 +207,10 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
   async function measuredBiasFor(park: string, date: Date): Promise<number | null> {
     try {
       const accuracies = await repo.getForecastAccuracies(park);
-      const scored = accuracies.filter((a) => a.sample_count > 0 && Number.isFinite(a.bias));
+      // R21.7: a tally measured on an earlier crowd model is never applied.
+      const scored = accuracies.filter(
+        (a) => a.sample_count > 0 && Number.isFinite(a.bias) && isCurrentCrowdModelVersion(a.model_version),
+      );
       if (scored.length === 0) return null;
 
       const leadDays = Math.max(
@@ -361,7 +365,9 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
           a.lead_days === biasLeadDays &&
           a.raw_sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER &&
           typeof a.raw_bias === 'number' &&
-          Number.isFinite(a.raw_bias)
+          Number.isFinite(a.raw_bias) &&
+          // R21.7: a tally measured on an earlier crowd model is never applied.
+          isCurrentCrowdModelVersion(a.raw_model_version)
         ) {
           rawBiasByExp.set(a.experience_id, a.raw_bias);
         }

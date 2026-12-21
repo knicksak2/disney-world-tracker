@@ -872,6 +872,130 @@ describe('Feature: crowd-calendar — reconcileWaitForecasts scores against the 
   });
 });
 
+describe('Feature: crowd-calendar — bias tallies are gated on the crowd model version (R21.6-R21.8)', () => {
+  /** The MK tally production has at deploy: measured on the inflated pre-R21 model. */
+  const STALE_RAW = { raw_mae: 16, raw_bias: 14, raw_sample_count: 300, raw_model_version: 1 };
+
+  function v1Log(overrides: Record<string, unknown> = {}) {
+    return {
+      experience_id: EXP_A,
+      date: new Date('2026-08-25T12:00:00-04:00'),
+      hour: 13,
+      lead_days: 1,
+      predicted_wait_minutes: 66,
+      raw_predicted_wait_minutes: 66,
+      forecasted_at: new Date('2026-08-24T12:00:00Z'),
+      challenger_wait_minutes: null,
+      observed_wait_minutes: null,
+      error: null,
+      challenger_error: null,
+      raw_error: null,
+      model_version: 1,
+      ...overrides,
+    };
+  }
+  const archive = (avg: number, hour = 13) => ({
+    experience_id: EXP_A,
+    date: new Date('2026-08-25'),
+    hour,
+    avg_wait_minutes: avg,
+    sample_count: 5,
+  });
+
+  it('stamps every captured wait row with the running model version', async () => {
+    const { repo, state } = makeRepo();
+    await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
+
+    expect(state.waitForecastLogs).toHaveLength(12);
+    expect(state.waitForecastLogs.every((r) => r.model_version === 2)).toBe(true);
+  });
+
+  it('a stale raw tally writes no shadow 3A and is 3A-ineligible, so Step 4 may fire', async () => {
+    const { repo, state } = makeRepo({
+      waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW })],
+    });
+    repo.getForecastAccuracies = vi.fn(async (park: string) =>
+      park === PARK ? [{ park: PARK, lead_days: 1, mae: 0.2, bias: 0.1, sample_count: 50, model_version: 2 }] : [],
+    );
+    await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
+
+    const lead1 = state.waitForecastLogs.filter((r) => r.lead_days === 1);
+    expect(lead1).toHaveLength(4);
+    // Step 4 (50 * 0.9 = 45), not the stale shadow 3A (50 - 14 = 36).
+    expect(lead1.every((r) => r.challenger_wait_minutes === 45)).toBe(true);
+  });
+
+  it('the same tally at the running version still drives the shadow 3A', async () => {
+    const { repo, state } = makeRepo({
+      waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW, raw_model_version: 2 })],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
+
+    const lead1 = state.waitForecastLogs.filter((r) => r.lead_days === 1);
+    expect(lead1.every((r) => r.challenger_wait_minutes === 36)).toBe(true);
+  });
+
+  it('Step 4 ignores a crowd tally measured on an earlier model', async () => {
+    const { repo, state } = makeRepo({ waitForecastAccuracies: [] });
+    repo.getForecastAccuracies = vi.fn(async (park: string) =>
+      park === PARK ? [{ park: PARK, lead_days: 1, mae: 0.3, bias: 0.25, sample_count: 130, model_version: 1 }] : [],
+    );
+    await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
+
+    expect(state.waitForecastLogs).toHaveLength(12);
+    expect(state.waitForecastLogs.every((r) => r.challenger_wait_minutes === null)).toBe(true);
+  });
+
+  it('reconcile scores an old-version row into the served tally but never into the raw tally', async () => {
+    const { repo, state } = makeRepo({
+      pendingLogs: [v1Log({ predicted_wait_minutes: 66, raw_predicted_wait_minutes: 66 })],
+      archiveHours: [archive(52)],
+      waitForecastAccuracies: [accRow({ lead_days: 1, mae: 3, bias: 1, sample_count: 40, ...STALE_RAW })],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
+
+    expect(state.reconciliationUpdates).toHaveLength(1);
+    expect(state.reconciliationUpdates[0]!.error).toBeCloseTo(14, 6);
+    expect(state.reconciliationUpdates[0]!.raw_error).toBeCloseTo(14, 6);
+
+    const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    const w = 2 / (40 + 2);
+    expect(acc.bias).toBeCloseTo(1 + w * (14 - 1), 6);
+    expect(acc.sample_count).toBe(41);
+    expect(acc.raw_bias).toBe(14);
+    expect(acc.raw_mae).toBe(16);
+    expect(acc.raw_sample_count).toBe(300);
+    expect(acc.raw_model_version).toBe(1);
+  });
+
+  it('the first current-version row restarts a stale raw tally from zero', async () => {
+    const { repo, state } = makeRepo({
+      pendingLogs: [v1Log({ predicted_wait_minutes: 53, raw_predicted_wait_minutes: 53, model_version: 2 })],
+      archiveHours: [archive(52)],
+      waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW })],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
+
+    const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    expect(acc.raw_sample_count).toBe(1);
+    expect(acc.raw_bias).toBeCloseTo(1, 6); // 53 - 52, not an EMA step from 14
+    expect(acc.raw_mae).toBeCloseTo(1, 6);
+    expect(acc.raw_model_version).toBe(2);
+  });
+
+  it('a brand-new accuracy row starts at the running version', async () => {
+    const { repo, state } = makeRepo({
+      pendingLogs: [v1Log({ model_version: 2 })],
+      archiveHours: [archive(52)],
+    });
+    await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
+
+    const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    expect(acc.raw_model_version).toBe(2);
+    expect(acc.raw_sample_count).toBe(1);
+  });
+});
+
 describe('Feature: crowd-calendar — pruneWaitForecastLog keeps the log bounded (R18.7)', () => {
   it('prunes at the documented retention window', async () => {
     const { repo, state } = makeRepo();

@@ -238,6 +238,26 @@ describe('Property 26: served wait bias correction at promoted parks (R20.1-R20.
     expect(out.correctedExperienceIds.size).toBe(0);
   });
 
+  // R21.7: a raw tally measured on the pre-R21 crowd model is never served.
+  it('(j) serves raw when the raw tally is from an earlier crowd model, and raw - raw_bias once it is current', async () => {
+    const stale = await makeService(
+      makeRepo([accRow({ lead_days: 1, raw_bias: 14, raw_sample_count: 300, raw_model_version: 1 })]),
+      { servedParks: SERVED },
+    ).getDaySnapshotWithRaw!([EXP], MK, TOMORROW);
+    for (let h = 0; h < 24; h++) {
+      expect(servedByHour(stale.snapshots)[h]).toBe(stale.rawWaits[EXP]![h]);
+    }
+    expect(stale.correctedExperienceIds.size).toBe(0);
+
+    const current = await makeService(
+      makeRepo([accRow({ lead_days: 1, raw_bias: 14, raw_sample_count: 300, raw_model_version: 2 })]),
+      { servedParks: SERVED },
+    ).getDaySnapshotWithRaw!([EXP], MK, TOMORROW);
+    expect(current.rawWaits[EXP]![13]).toBeGreaterThan(15);
+    expect(servedByHour(current.snapshots)[13]).toBe(current.rawWaits[EXP]![13]! - 14);
+    expect(current.correctedExperienceIds.has(EXP)).toBe(true);
+  });
+
   it('(i) getDaySnapshot returns exactly getDaySnapshotWithRaw().snapshots', async () => {
     const service = makeService(makeRepo(), { servedParks: SERVED });
     const plain = await service.getDaySnapshot([EXP], MK, TOMORROW);

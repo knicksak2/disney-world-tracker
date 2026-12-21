@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { mergeShowtimeEntries } from './showtimePatterns.js';
+import { CROWD_FORECAST_MODEL_VERSION } from './crowdFactorInputs.js';
 
 /**
  * Collapses a batch to one row per conflict key, last write winning.
@@ -51,6 +52,12 @@ export interface WaitForecastLogRow {
   raw_predicted_wait_minutes: number | null;
   /** R20.5: `raw_predicted_wait_minutes - observed` (falls back to predicted when raw is NULL). */
   raw_error: number | null;
+  /**
+   * R21.6: crowd forecast model version the prediction came from, frozen with it
+   * (1 = before R21). Omitted on write: the running version. Missing on read
+   * (fakes): counts as current.
+   */
+  model_version?: number;
 }
 
 export interface WaitForecastAccuracyRow {
@@ -72,6 +79,12 @@ export interface WaitForecastAccuracyRow {
   raw_mae: number | null;
   raw_bias: number | null;
   raw_sample_count: number;
+  /**
+   * R21.6/R21.7: crowd forecast model version the raw tally was measured on. A
+   * stale tally is never applied; reconcile restarts it on the first
+   * current-version sample. Missing (fakes): counts as current.
+   */
+  raw_model_version?: number;
 }
 
 export interface RideShapeRow {
@@ -152,6 +165,8 @@ export interface ForecastLogRow {
   forecasted_at: Date;
   observed_index: number | null;
   error: number | null;
+  /** R21.6: crowd forecast model version the forecast came from (1 = before R21). Missing: current. */
+  model_version?: number;
 }
 
 export interface ForecastAccuracyRow {
@@ -160,6 +175,8 @@ export interface ForecastAccuracyRow {
   mae: number;
   bias: number;
   sample_count: number;
+  /** R21.6/R21.7: model version the tally was measured on. A stale tally is never applied. Missing: current. */
+  model_version?: number;
 }
 
 export interface ExperienceSignalRow {
@@ -718,12 +735,13 @@ export class IntelligenceRepo {
     await this.pool.query(
       `INSERT INTO wait_forecast_log (
          experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes,
-         raw_predicted_wait_minutes
+         raw_predicted_wait_minutes, model_version
        )
        SELECT * FROM unnest(
-         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::timestamptz[], $7::real[], $8::real[]
+         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::timestamptz[], $7::real[], $8::real[],
+         $9::int[]
        ) AS t(experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes,
-              raw_predicted_wait_minutes)
+              raw_predicted_wait_minutes, model_version)
        ON CONFLICT (experience_id, date, hour, lead_days) DO UPDATE SET
          challenger_wait_minutes = EXCLUDED.challenger_wait_minutes
        WHERE wait_forecast_log.challenger_wait_minutes IS NULL
@@ -738,6 +756,7 @@ export class IntelligenceRepo {
         deduped.map(r => r.forecasted_at),
         deduped.map(r => r.challenger_wait_minutes ?? null),
         deduped.map(r => r.raw_predicted_wait_minutes ?? null),
+        deduped.map(r => r.model_version ?? CROWD_FORECAST_MODEL_VERSION),
       ],
     );
   }
@@ -747,7 +766,7 @@ export class IntelligenceRepo {
     const res = await this.pool.query(
       `SELECT experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at,
               challenger_wait_minutes, observed_wait_minutes, error, challenger_error,
-              raw_predicted_wait_minutes, raw_error
+              raw_predicted_wait_minutes, raw_error, model_version
        FROM wait_forecast_log
        WHERE observed_wait_minutes IS NULL AND date <= $1`,
       [toDateKey(beforeDate)],
@@ -819,14 +838,14 @@ export class IntelligenceRepo {
       `INSERT INTO wait_forecast_accuracy (
          experience_id, lead_days, mae, bias, sample_count,
          challenger_mae, challenger_bias, challenger_sample_count,
-         raw_mae, raw_bias, raw_sample_count
+         raw_mae, raw_bias, raw_sample_count, raw_model_version
        )
        SELECT * FROM unnest(
          $1::uuid[], $2::int[], $3::real[], $4::real[], $5::int[], $6::real[], $7::real[], $8::int[],
-         $9::real[], $10::real[], $11::int[]
+         $9::real[], $10::real[], $11::int[], $12::int[]
        ) AS t(experience_id, lead_days, mae, bias, sample_count,
               challenger_mae, challenger_bias, challenger_sample_count,
-              raw_mae, raw_bias, raw_sample_count)
+              raw_mae, raw_bias, raw_sample_count, raw_model_version)
        ON CONFLICT (experience_id, lead_days) DO UPDATE SET
          mae = EXCLUDED.mae,
          bias = EXCLUDED.bias,
@@ -836,7 +855,8 @@ export class IntelligenceRepo {
          challenger_sample_count = EXCLUDED.challenger_sample_count,
          raw_mae = EXCLUDED.raw_mae,
          raw_bias = EXCLUDED.raw_bias,
-         raw_sample_count = EXCLUDED.raw_sample_count`,
+         raw_sample_count = EXCLUDED.raw_sample_count,
+         raw_model_version = EXCLUDED.raw_model_version`,
       [
         deduped.map(r => r.experience_id),
         deduped.map(r => r.lead_days),
@@ -849,6 +869,7 @@ export class IntelligenceRepo {
         deduped.map(r => r.raw_mae ?? null),
         deduped.map(r => r.raw_bias ?? null),
         deduped.map(r => r.raw_sample_count ?? 0),
+        deduped.map(r => r.raw_model_version ?? CROWD_FORECAST_MODEL_VERSION),
       ],
     );
   }
@@ -1103,14 +1124,15 @@ export class IntelligenceRepo {
     if (logs.length === 0) return;
     const query = `
       INSERT INTO crowd_forecast_log (
-        park, date, lead_days, forecast_index, forecasted_at, observed_index, error
+        park, date, lead_days, forecast_index, forecasted_at, observed_index, error, model_version
       )
       SELECT * FROM unnest(
-        $1::text[], $2::date[], $3::int[], $4::real[], $5::timestamptz[], $6::real[], $7::real[]
-      ) AS t(park, date, lead_days, forecast_index, forecasted_at, observed_index, error)
+        $1::text[], $2::date[], $3::int[], $4::real[], $5::timestamptz[], $6::real[], $7::real[], $8::int[]
+      ) AS t(park, date, lead_days, forecast_index, forecasted_at, observed_index, error, model_version)
       ON CONFLICT (park, date, lead_days) DO UPDATE SET
         forecast_index = EXCLUDED.forecast_index,
         forecasted_at = EXCLUDED.forecasted_at,
+        model_version = EXCLUDED.model_version,
         observed_index = COALESCE(EXCLUDED.observed_index, crowd_forecast_log.observed_index),
         error = COALESCE(EXCLUDED.error, crowd_forecast_log.error)
     `;
@@ -1122,6 +1144,7 @@ export class IntelligenceRepo {
       logs.map(l => l.forecasted_at),
       logs.map(l => l.observed_index),
       logs.map(l => l.error),
+      logs.map(l => l.model_version ?? CROWD_FORECAST_MODEL_VERSION),
     ]);
   }
 
@@ -1145,15 +1168,16 @@ export class IntelligenceRepo {
     if (accuracies.length === 0) return;
     const query = `
       INSERT INTO crowd_forecast_accuracy (
-        park, lead_days, mae, bias, sample_count
+        park, lead_days, mae, bias, sample_count, model_version
       )
       SELECT * FROM unnest(
-        $1::text[], $2::int[], $3::real[], $4::real[], $5::int[]
-      ) AS t(park, lead_days, mae, bias, sample_count)
+        $1::text[], $2::int[], $3::real[], $4::real[], $5::int[], $6::int[]
+      ) AS t(park, lead_days, mae, bias, sample_count, model_version)
       ON CONFLICT (park, lead_days) DO UPDATE SET
         mae = EXCLUDED.mae,
         bias = EXCLUDED.bias,
-        sample_count = EXCLUDED.sample_count
+        sample_count = EXCLUDED.sample_count,
+        model_version = EXCLUDED.model_version
     `;
     await this.pool.query(query, [
       accuracies.map(a => a.park),
@@ -1161,6 +1185,7 @@ export class IntelligenceRepo {
       accuracies.map(a => a.mae),
       accuracies.map(a => a.bias),
       accuracies.map(a => a.sample_count),
+      accuracies.map(a => a.model_version ?? CROWD_FORECAST_MODEL_VERSION),
     ]);
   }
 

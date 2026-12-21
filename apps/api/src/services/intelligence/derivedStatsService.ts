@@ -6,6 +6,7 @@ import type {
   WaitForecastAccuracyRow,
 } from './IntelligenceRepo.js';
 import { updateAccuracy } from './calibration.js';
+import { CROWD_FORECAST_MODEL_VERSION, isCurrentCrowdModelVersion } from './crowdFactorInputs.js';
 import {
   applyWaitBiasCorrection,
   crowdMultiplierVariant,
@@ -281,7 +282,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
     // same batching discipline as the lookup above.
     const crowdAccuracyByPark = new Map<
       string,
-      Array<{ park: string; lead_days: number; mae: number; bias: number; sample_count: number }>
+      Array<{ park: string; lead_days: number; mae: number; bias: number; sample_count: number; model_version?: number }>
     >();
     if (typeof repo.getForecastAccuracies === 'function') {
       for (const park of byPark.keys()) {
@@ -333,7 +334,9 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
                 !!acc &&
                 acc.raw_sample_count >= WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER &&
                 acc.raw_bias != null &&
-                Number.isFinite(acc.raw_bias);
+                Number.isFinite(acc.raw_bias) &&
+                // R21.7: a raw tally measured on an earlier crowd model is never applied.
+                isCurrentCrowdModelVersion(acc.raw_model_version);
               // R20.7: no shadow 3A where 3A is already served.
               let challengerWaitMinutes =
                 threeAEligible && !correctedExperienceIds.has(experienceId)
@@ -346,7 +349,10 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
               // column (Property 23). Collects data only; no promotion.
               if (!threeAEligible) {
                 const crowdAcc = crowdAccuracyByPark.get(park);
-                const scored = crowdAcc?.filter((a) => a.sample_count > 0 && Number.isFinite(a.bias));
+                // R21.7: a crowd tally from an earlier model is never applied.
+                const scored = crowdAcc?.filter(
+                  (a) => a.sample_count > 0 && Number.isFinite(a.bias) && isCurrentCrowdModelVersion(a.model_version),
+                );
                 if (scored && scored.length > 0) {
                   let nearest = scored[0]!;
                   for (const candidate of scored) {
@@ -371,6 +377,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
                 challenger_error: null,
                 raw_predicted_wait_minutes: raw,
                 raw_error: null,
+                model_version: CROWD_FORECAST_MODEL_VERSION,
               });
             }
           }
@@ -493,6 +500,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
         raw_mae: null,
         raw_bias: null,
         raw_sample_count: 0,
+        raw_model_version: CROWD_FORECAST_MODEL_VERSION,
       };
 
       const weight = 2 / (Math.min(acc.sample_count, ACCURACY_EMA_MAX_SAMPLES) + 2);
@@ -509,15 +517,26 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       // error. This is the bias the correction subtracts; feeding it the
       // served (corrected) error would drive it toward 0 and cancel the
       // correction.
-      const rWeight = 2 / (Math.min(acc.raw_sample_count, ACCURACY_EMA_MAX_SAMPLES) + 2);
-      const rUpdated = updateAccuracy(
-        { mae: acc.raw_mae ?? 0, bias: acc.raw_bias ?? 0, sampleCount: acc.raw_sample_count },
-        rawError,
-        rWeight,
-      );
-      acc.raw_mae = rUpdated.mae;
-      acc.raw_bias = rUpdated.bias;
-      acc.raw_sample_count = rUpdated.sampleCount;
+      // R21.8: only rows from the running crowd model feed the raw tally, and a
+      // tally measured on an earlier model restarts from zero on its first
+      // current-version sample, so the old inflated bias is never carried over.
+      if (isCurrentCrowdModelVersion(log.model_version)) {
+        if (!isCurrentCrowdModelVersion(acc.raw_model_version)) {
+          acc.raw_mae = null;
+          acc.raw_bias = null;
+          acc.raw_sample_count = 0;
+          acc.raw_model_version = CROWD_FORECAST_MODEL_VERSION;
+        }
+        const rWeight = 2 / (Math.min(acc.raw_sample_count, ACCURACY_EMA_MAX_SAMPLES) + 2);
+        const rUpdated = updateAccuracy(
+          { mae: acc.raw_mae ?? 0, bias: acc.raw_bias ?? 0, sampleCount: acc.raw_sample_count },
+          rawError,
+          rWeight,
+        );
+        acc.raw_mae = rUpdated.mae;
+        acc.raw_bias = rUpdated.bias;
+        acc.raw_sample_count = rUpdated.sampleCount;
+      }
 
       // R18.5: the challenger keeps its OWN tally so it can never contaminate
       // the served model's numbers.
@@ -582,14 +601,26 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       for (const log of logs) {
         log.observed_index = observedIndex;
         log.error = log.forecast_index - observedIndex; // Bias: forecast - observed
-        
-        let acc = accuracies.find(a => a.lead_days === log.lead_days) || {
+
+        // R21.8: a forecast from an earlier crowd model is still scored, but it
+        // never feeds the tally R7.4 subtracts from the running model.
+        if (!isCurrentCrowdModelVersion(log.model_version)) continue;
+
+        const freshAcc = () => ({
           park: parkKey,
           lead_days: log.lead_days,
           mae: 0,
           bias: 0,
-          sample_count: 0
-        };
+          sample_count: 0,
+          model_version: CROWD_FORECAST_MODEL_VERSION,
+        });
+        const idx = accuracies.findIndex(a => a.lead_days === log.lead_days);
+        let acc = idx >= 0 ? accuracies[idx]! : freshAcc();
+        // R21.8: a tally measured on an earlier model restarts from zero.
+        if (!isCurrentCrowdModelVersion(acc.model_version)) {
+          acc = freshAcc();
+          accuracies[idx] = acc;
+        }
         
         const weight = 2 / (Math.min(acc.sample_count, 100) + 2);
         const inputState = { mae: acc.mae, bias: acc.bias, sampleCount: acc.sample_count };
@@ -629,7 +660,8 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
             forecast_index: rawForecast,
             forecasted_at: now,
             observed_index: null,
-            error: null
+            error: null,
+            model_version: CROWD_FORECAST_MODEL_VERSION,
           }]);
         } catch (_err) {
           // ignore failures for specific leads

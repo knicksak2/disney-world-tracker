@@ -2,7 +2,7 @@
 
 What the app does, grouped by area, with where each feature lives and which spec owns it. This is a map, not a spec. The specs in `.kiro/specs/` are the source of truth for exact behavior.
 
-**Snapshot:** commit `d1830df` (2026-12-19). 52 specs, 82 API migrations.
+**Snapshot:** commit `d6c3190` plus the crowd-calendar R21 bias-tally change (2026-12-20). 52 specs, 83 API migrations.
 
 **Keeping it current:** update this file in the same change that ships, removes or re-statuses a feature (rule in `.kiro/steering/tech-conventions.md`, "Keep `docs/features.md` current"). Bump the snapshot line when you do.
 
@@ -41,8 +41,8 @@ Defined in `apps/mobile/src/navigation/`.
 | Experience Detail | Shipped | One screen per experience: live status strip, wait cockpit, quick specs, showtimes, about, your visit, friends' dish ratings. Resorts get a guide section. | `ExperienceDetailScreen` and `screens/catalog/` | `experience-detail-redesign`, `experience-live-details`, `experience-detail-navigation`, `experience-detail-back-navigation` |
 | Restaurant menus | Partial | Menu screen with entrées, desserts and a summary card. Three tasks open. | `MenuScreen`, `MenuSummaryCard` | `restaurant-menu-display` |
 | Live Waits | Shipped | Live standby waits per park. | `LiveWaitsScreen`, `intelligence/` and `live/` routes | `experience-live-details` |
-| Crowd Calendar | Shipped | Predicted busyness per park per day, best day to visit, park hours and events. Its `tasks.md` is unchecked but the screen, routes, prediction service and admin accuracy pages all exist, so the checkboxes are stale. | `CrowdCalendarScreen`, `services/intelligence/` | `crowd-calendar` |
-| Wait forecasting | Shipped | Learns wait shapes by ride, hour, season and weather. Serves a per-ride bias correction at the parks in `WAIT_BIAS_SERVED_PARKS` (default Magic Kingdom and Hollywood Studios), scores both the served and the raw (uncorrected) model, and runs shadow challenger models at the other parks. Driven by `POST /internal/sampling/run`. | `services/intelligence/`, admin "intelligence" pages | `crowd-calendar` |
+| Crowd Calendar | Shipped | Predicted busyness per park per day, best day to visit, park hours and events. The forecast compares a day's Lightning Lane Multi Pass price and open hours with that park's own trailing 28-day medians (not fixed $25 / 12 h), and damps the seasonal prior on dates Disney has already priced. The published value subtracts a measured bias only when that bias was measured on the current crowd model version; after a model change the tally restarts from new samples. Its `tasks.md` is unchecked but the screen, routes, prediction service and admin accuracy pages all exist, so the checkboxes are stale. | `CrowdCalendarScreen`, `services/intelligence/` | `crowd-calendar` |
+| Wait forecasting | Shipped | Learns wait shapes by ride, hour, season and weather. Serves a per-ride bias correction at the parks in `WAIT_BIAS_SERVED_PARKS` (default Magic Kingdom and Hollywood Studios), scores both the served and the raw (uncorrected) model, and runs shadow challenger models at the other parks. Its crowd factor uses the per-park trailing Lightning Lane price and open hours (crowd-calendar R21). Bias tallies are stamped with the crowd model version; a tally from an earlier version is never applied and restarts on new samples, so the correction resumes only after 30 fresh samples per ride and lead. Driven by `POST /internal/sampling/run`. | `services/intelligence/`, admin "intelligence" pages | `crowd-calendar` |
 | Ride identity aliases | Not built | Would pool wait history for one physical ride that appears as several upstream entities (Soarin' film swaps). No migration or code found. | none | `ride-identity-aliases` (0 of 16 tasks done) |
 
 ## 2. Logging, favorites and stats

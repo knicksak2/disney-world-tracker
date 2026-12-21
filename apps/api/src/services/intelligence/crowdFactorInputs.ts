@@ -25,6 +25,22 @@ export const TYPICAL_INPUT_MIN_DAYS = 14;
  */
 export const SEASONAL_PRIOR_IN_WINDOW_EXPONENT = 0.5;
 
+/**
+ * Version of the crowd forecast model every forecast row and bias tally is
+ * stamped with (R21.6). 1 = before R21 (constant $25 / 12 h inputs). Bump it
+ * whenever a change moves the raw crowd forecast enough that a bias measured on
+ * the previous model would be wrong for the new one; the tallies then restart.
+ */
+export const CROWD_FORECAST_MODEL_VERSION = 2;
+
+/**
+ * Whether a row or tally came from the running model (R21.7). A missing value
+ * (undefined/null: test fakes, schemas without migration 0083) counts as current.
+ */
+export function isCurrentCrowdModelVersion(v: number | null | undefined): boolean {
+  return v == null || v === CROWD_FORECAST_MODEL_VERSION;
+}
+
 /** Open hours assumed when the target date has no published open/close time. */
 const DEFAULT_OPEN_HOURS = 12;
 

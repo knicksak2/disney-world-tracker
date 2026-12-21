@@ -279,6 +279,24 @@ Added by the `trip-budget` spec. `classifyPurchase` returns a kind only for `typ
 
 **Validates: Requirements 20.4, 20.5, 20.6, 20.7**
 
+### Property 28: The typical crowd-factor inputs are the park's own trailing medians, and a uniform price level cannot inflate the forecast
+
+*For any* target date D and set of schedule rows, `trailingTypicalInputs` returns the sorted-middle median of the positive prices (in dollars) and positive open-hour spans whose dates fall in `[D − 28, D − 1]`, or null for either below `14` qualifying days; rows outside the window, D itself, and the order of the rows never change the result. Scaling every price by any `k > 0` leaves `clamp(price / trailingMedianPrice, 0.7, 1.4)` unchanged, so a park-wide price rise with unchanged crowds does not move the forecast. A target with no published hours gets a neutral hours term, and nothing falls back to $25 or 12 h.
+
+**Validates: Requirements 21.1, 21.2, 21.3**
+
+### Property 29: The effective seasonal prior is damped inside the publication window and never stronger than the rule prior
+
+*For any* prior `p > 0`, `effectiveSeasonalPrior(p, true) = p ^ 0.5`, which is never farther from `1.0` than `p` and is on the same side of `1.0`; `effectiveSeasonalPrior(p, false) = p`. `seasonalPrior` returns `1.0` for every September date outside the Labor Day ±3-day window, `1.3` inside it, and `0.8` for January after the 5th.
+
+**Validates: Requirements 21.4, 21.5**
+
+### Property 30: A bias tally measured on an earlier crowd model is never applied, and restarts from the first current-version sample
+
+*For any* deploy-time state with stale tallies (raw wait bias `+14` over `300` samples at version 1; crowd bias `+0.25` over `130` samples at version 1) and *any* interleaving of `30` current-version reconciled samples with raw error in `[−0.9, 0.9]` minutes and crowd error in `[−0.03, 0.03]` among `10` still-pending version-1 rows (error `+14` / `+0.25`): before any new sample, the served MK waits equal the raw fixed model and `getCalibratedForecast = getRawForecast`; afterwards the raw tally has `raw_sample_count = 30`, version 2 and `|raw_bias| < 1`, the crowd tally has `sample_count = 30`, version 2 and `|bias| < 0.05`, the served tally has scored all `340` rows, and the served correction resumes as `round(raw − raw_bias)`. A missing version counts as current.
+
+**Validates: Requirements 21.6, 21.7, 21.8, 20.6, 7.4**
+
 ## Error Handling
 
 - **Slow/failing upstream during a pass:** the endpoint has already returned `202`, so the caller is never blocked; the pass runs async, bounded by the Live_Service deadline, and isolates the failing park (Property 5). Errors are logged, not surfaced to the cron.
@@ -303,6 +321,9 @@ Added by the `trip-budget` spec. `classifyPurchase` returns a kind only for `typ
 - **Migration test (`migration0033.test.ts`).** Asserts the two new `ride_shapes` columns and their backfill (`baseline_wait_minutes = avg_wait_minutes` for pre-existing rows, `baseline_sample_count = LEAST(sample_count, 500)`), the nullable `experience_season_hour.avg_crowd_index` (and that it is **not** defaulted to `1.0`), and the `wait_archive` / `wait_forecast_log` / `wait_forecast_accuracy` PKs and CHECK constraints.
 - **Repo tests (pg-mem or live-Postgres per the limitation above).** The archive upsert must be exercised as **real SQL** and read back — a route or service test with a mocked repo does not cover an aggregation bug in the query. Note the archive aggregation groups by ET hour and so uses `AT TIME ZONE`, which pg-mem cannot execute; it therefore requires the live-Postgres scratch-database harness.
 - **Prediction-neutrality (R17.5 / Property 17).** A test asserts `getDaySnapshot` returns byte-identical output with an empty and a populated `wait_archive`, so the archive can never quietly become a prediction input.
+- **Crowd-factor inputs (R21.1-R21.5, Properties 28-29).** `crowdFactorInputs.test.ts` uses a realistic MK November fixture (28 days at 3900 cents and 15.5 h): the target at 3900 / 15.5 h gives LL and hours multipliers of exactly `1.0` where `$25 / 12 h` gave `1.4 × 1.2`. `crowdFactorInputs.prop.test.ts` and `seasonalPrior.test.ts` carry the property tests; `predictionCrowdInputs.test.ts` pins the wiring (one range read from D − 28 to D, the R4.3 damped baseline).
+- **Model-version transition regression (R21.6-R21.8, Property 30).** `crowdModelVersionTransition.test.ts` seeds the deploy-time state (MK raw bias `+14` at `300` samples and crowd bias `+0.25` at `130` samples, both version 1) through the real prediction and derived-stats services. It asserts the fixed model is served and published uncorrected, then feeds 30 current-version samples interleaved with 10 version-1 rows (fast-check, 100 runs) and asserts the tallies restart and the correction resumes on the fixed model's own bias. It fails when the predictionService `raw_model_version` check is removed (served `85` instead of raw `99`) or the reconcile version check is removed (`raw_sample_count 40` instead of `30`); both mutations were run. `crowdForecastReconcileVersion.test.ts`, `waitForecastAccuracy.test.ts`, `predictionWaitBiasPromotion.test.ts` and `forecastBiasCorrection.test.ts` pin each consumer; `migration0083.test.ts` (pg-mem) and `waitArchive.livedb.test.ts` (real SQL) pin the columns and the repo writes.
+- **Backtest of R21 (evidence of record, run 2026-12-21 against Neon, read-only).** Replays Sep 1-Dec 18 2026 per park, date and lead 1/3/7: comparables from `park_crowd_index` dated before the capture day through `selectComparableIndices`; old raw = `forecastIndex` with `$25 / 12 h` and the September `0.8` prior; new raw = `forecastIndex(buildForecastFeatures(...))`. Crowd is compared with the observed index; waits rescale each scored `wait_forecast_log` prediction by `newRaw / oldRaw` (34,278 rows; assumes the `[0.4, 2.0]` crowd-multiplier clamp does not bind). Pre-registered gates on the shipped variant, all passed: G1 Sep-Dec raw/observed in `[0.90, 1.12]` (MK 1.387 to 1.007, EPCOT 1.070 to 1.046, HS 1.204 to 1.078, AK 0.881 to 1.093) and Nov 15-Dec 18 `|raw/obs − 1| <= max(0.10, old/2)` (MK 0.588 to 0.012, EPCOT 0.310 to 0.054, HS 0.467 to 0.150, AK 0.075 to 0.067); G2 September wait MAE new <= old (MK 8.07 to 7.95, EPCOT 14.81 to 10.76, HS 10.42 to 9.94, AK 13.80 to 9.82); G3 Sep-Dec wait MAE new <= old (MK 13.21 to 8.92, EPCOT 15.81 to 12.35, HS 13.22 to 10.75, AK 11.79 to 11.42). Known weakness: AK Oct/Nov wait MAE gets worse (10.41 to 12.68, 12.10 to 12.99) because its trailing median lags a steadily rising price.
 
 ## UI Surfaces & Navigation
 
@@ -359,6 +380,13 @@ Concrete defaults so nothing is left to guess. Override via env where noted.
 - **Wait archive (R17):** `WAIT_ARCHIVE_RETENTION_DAYS = 1100` (~3 years). The archive leg aggregates a trailing `WAIT_ARCHIVE_LOOKBACK_DAYS = 3` days each run — wider than one day so a missed recompute cannot leave a day unarchived before the `30`-day raw prune, and narrow enough to stay cheap. Idempotent per `(experience_id, date, hour)` via `ON CONFLICT DO UPDATE`.
 - **Wait forecast accuracy (R18):** `WAIT_FORECAST_LEAD_DAYS = [7, 3, 1]`, `WAIT_FORECAST_HOURS = [10, 13, 16, 19]` ET, `WAIT_FORECAST_MAX_EXPERIENCES = 40` (highest Ride_Baseline wait first), `WAIT_FORECAST_RETENTION_DAYS = 180`. Store size ≈ `40 × 4 × 3 = 480` rows per capture day — trivial against R8.3. Accuracy EMA uses the same capped alpha as R7.3: `2 / (min(sample_count, 100) + 2)`.
   `WAIT_BIAS_CORRECTION_BOUND_MINUTES = 15` — Step 3A's shadow challenger clamp (R18.10); `WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER = 30`, reusing R15's `TIER1_RELIABILITY_THRESHOLD` reliability bar rather than a new one.
+- **Crowd-factor inputs (R21):** all in `crowdFactorInputs.ts`; no env var.
+  - `TYPICAL_INPUT_WINDOW_DAYS = 28`: the trailing window `[D − 28, D − 1]` for the per-park typical Multi Pass price and open hours. Rolling, not per-season: `park_schedule_signals` starts 2026-08-04, so half the seasons have no history, and the defect was a price-level shift (MK $26 to $39) that a rolling median absorbs in 2-4 weeks with no stored state. 28 days rather than 14 keeps multi-week peaks (winter break, a 3-week spring break) from being absorbed into their own baseline; the measured cost against 14 days is at most 0.66 min wait MAE (EPCOT) and 0.3 elsewhere.
+  - `TYPICAL_INPUT_MIN_DAYS = 14`: fewer qualifying days in the window leaves that term neutral (`1.0`). Never a constant fallback.
+  - Caps unchanged: Lightning Lane `0.7-1.4`, open hours `0.9-1.2`. With per-park medians they bind on 0-23% of days (October, just after the price jump) and bound one-day outliers.
+  - `SEASONAL_PRIOR_IN_WINDOW_EXPONENT = 0.5`: inside the publication window (the target date is priced) the prior is applied as `prior ^ 0.5` (R2.5, R21.4). Evidence: Thanksgiving week was observed at 1.07-1.26× ordinary Nov-Dec days against a prior of 1.5 (`1.5 ^ 0.5 = 1.22`).
+  - September prior `1.0` (was `0.8`; January after the 5th stays `0.8`, Labor Day ±3 days stays `1.3`).
+  - `CROWD_FORECAST_MODEL_VERSION = 2` (`1` = before R21). Bump it in the same change as any edit that moves the raw crowd forecast enough that a bias measured on the previous model would be wrong for the new one (an input, cap, prior or formula change); the bias tallies then restart (R21.7, R21.8). Do not bump it for a refactor that leaves `forecastIndex` outputs unchanged.
 
 ### Expected accuracy after these changes — stated so it is not over-sold
 
@@ -432,6 +460,19 @@ predictedWait(ride, date, hour) =
 displayLevel(continuousIndex) = clamp(round(5 × continuousIndex), 1, 10)   // display only; sole ratio→1–10 conversion
 ```
 
+**Typical inputs and the effective prior (R21).** `buildForecastFeatures` in `crowdFactorInputs.ts` builds the features from one read of the park's schedule rows for `[D − 28, D]`:
+
+```
+trailingMedianPrice = median(cents / 100 for rows in [D-28, D-1] with cents > 0)   // null if < 14 such days
+typicalOpenHours    = D has hours AND median(hours in [D-28, D-1]) exists (>= 14 days)
+                        ? that median : openHours                                // else neutral
+openHours           = D's (close - open) hours, or 12 when D has none
+llMultipassPrice    = D's cents / 100 when cents > 0, else null                  // null → LL term 1.0
+seasonalPrior(D)    → llMultipassPrice != null ? seasonalPrior(D) ^ 0.5 : seasonalPrior(D)
+```
+
+The multipliers therefore measure "busier than this park lately" rather than "busier than $25 / 12 h". The R4.3 same-day baseline keeps `openHours = typicalOpenHours = 12` and no price (multipliers `1.0`) and uses the same prior rule with today's row.
+
 **Scale convention (canonical).** Every internal crowd value — `normalizeCrowdIndex` output, `forecastIndex`, `historyEstimate`, `typical`, and the calibration bias — is on **one continuous ratio scale where 1.0 = a typical day**; quiet days are < 1.0 and must stay representable. `forecastIndex` is therefore clamped to the ratio band `[0.4, 3.0]`, never `[1, 10]` and never floored at 1.0. The 1–10 value exists only as `displayLevel`'s output and is never fed back into any calculation.
 
 `tierValue` is the most-specific reliable tier (season-resolved direct → shape × crowd → park-typical, R1.1). `weatherAdjustment`/`eventAdjustment` default to 1.0 when unavailable or out of horizon.
@@ -500,6 +541,14 @@ Additive and idempotent (R20.4, R20.5, R20.8); no existing column is dropped or 
 - **`wait_forecast_log` gains `raw_predicted_wait_minutes REAL` and `raw_error REAL`** (both nullable; rows captured before 0082 have none). `raw_predicted_wait_minutes` is the uncorrected model value, inserted with and frozen like `predicted_wait_minutes` (absent from the capture upsert's `DO UPDATE SET`); `raw_error` is written by reconciliation.
 - **`wait_forecast_accuracy` gains `raw_mae REAL`, `raw_bias REAL`, `raw_sample_count INTEGER NOT NULL DEFAULT 0 CHECK (raw_sample_count >= 0)`** — the raw model's tally, the only input to the served and shadow correction (R20.6).
 - **Backfill:** `raw_mae/raw_bias/raw_sample_count = mae/bias/sample_count WHERE raw_mae IS NULL`. Valid because nothing was served corrected before 0082, so the served tally was the raw tally; the `IS NULL` guard makes reapplication a no-op on live raw tallies.
+
+### Migration `0083_crowd_model_version.sql`
+
+Additive and idempotent (R21.6, R21.9); no existing column is dropped or retyped, and no data is updated.
+
+- **`wait_forecast_log.model_version`** and **`crowd_forecast_log.model_version`**, **`wait_forecast_accuracy.raw_model_version`** and **`crowd_forecast_accuracy.model_version`**: each `INTEGER NOT NULL DEFAULT 1 CHECK (... >= 1)`, with a `COMMENT ON COLUMN`. `1` = before R21. The default marks every existing row, and every row an old instance writes during the deploy switchover, as the old model; new code writes `CROWD_FORECAST_MODEL_VERSION`.
+- **Repo:** `upsertWaitForecastLogs` inserts `model_version` (`?? CROWD_FORECAST_MODEL_VERSION`) and leaves it out of `DO UPDATE SET` (frozen with the prediction); `getWaitForecastLogsToReconcile` selects it. `upsertWaitForecastAccuracies` inserts and updates `raw_model_version`. `upsertForecastLogs` inserts it and sets `model_version = EXCLUDED.model_version` on conflict (a recapture overwrites the forecast, so its version follows; reconcile re-upserts the row it read, which keeps the stored version). `upsertForecastAccuracies` inserts and updates `model_version`. The bulk upserts use multi-array `unnest`, so their tests are in `waitArchive.livedb.test.ts`.
+- **Why version stamping and not a reset migration:** rows captured before deploy (up to 7 days of wait rows and 30 days of crowd rows) are reconciled after it. A reset would let them refill the fresh tally with old-model errors; a version stamp keeps them out. Defaulting `WAIT_BIAS_SERVED_PARKS` to empty was also rejected: it does not touch the crowd loop, leaves the raw tally contaminated, and needs a later operator action.
 
 ### Property 12: Historical Showtime Patterns and Typical Showtimes Fallback
 

@@ -349,6 +349,32 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     - Update `docs/features.md` ("Wait forecasting" row, snapshot line); `npm run verify` exits 0.
     - _Requirements: 20.3, 20.9_
 
+- [x] 25. Data-derived crowd-factor inputs and model-versioned bias tallies (R21, Properties 28–30)
+  - [x] 25.1 Pure module `crowdFactorInputs.ts` with unit and property tests
+    - `TYPICAL_INPUT_WINDOW_DAYS = 28`, `TYPICAL_INPUT_MIN_DAYS = 14`, `SEASONAL_PRIOR_IN_WINDOW_EXPONENT = 0.5`, `trailingTypicalInputs`, `effectiveSeasonalPrior`, `buildForecastFeatures`; `forecastIndex` and its caps unchanged. Tests: `crowdFactorInputs.test.ts` (MK November fixture), `crowdFactorInputs.prop.test.ts` (Properties 28, 29).
+    - _Requirements: 21.1, 21.2, 21.3, 21.4_
+  - [x] 25.2 September seasonal prior `1.0`
+    - `seasonalPrior.ts` off-peak branch is January-only; `seasonalPrior.test.ts` with unit cases and a Property 29 fast-check test.
+    - _Requirements: 21.5_
+  - [x] 25.3 Wire the inputs into `computeRawForecast`
+    - One `getParkScheduleSignals(park, D − 28 days, D)` read feeds `buildForecastFeatures`; the R4.3 baseline keeps 12 h / no price and uses the damped prior when today is priced. Tests: `predictionCrowdInputs.test.ts`; `predictionBlending.test.ts` first case updated to exact values.
+    - _Requirements: 21.1, 21.2, 21.3, 21.4_
+  - [x] 25.4 Backtest Sep 1-Dec 18 2026 on Neon (read-only), pre-registered gates G1-G3
+    - All gates pass at all four parks; method and numbers in the design's Testing Strategy. Script and outputs live outside the repo.
+    - _Requirements: 21.1, 21.2, 21.4, 21.5_
+  - [x] 25.5 Migration `0083_crowd_model_version.sql` and `migration0083.test.ts`
+    - Four `INTEGER NOT NULL DEFAULT 1 CHECK (>= 1)` version columns; test asserts default 1 on existing and new rows, the CHECK, idempotent reapply, and no pg-mem-hostile SQL.
+    - _Requirements: 21.6, 21.9_
+  - [x] 25.6 Version helpers and repo writes/reads
+    - `CROWD_FORECAST_MODEL_VERSION = 2`, `isCurrentCrowdModelVersion`; `IntelligenceRepo` stamps and reads the four columns (wait log version frozen, crowd log version follows a recapture). Tests: `crowdFactorInputs.test.ts`, `waitArchive.livedb.test.ts`.
+    - _Requirements: 21.6_
+  - [x] 25.7 Gate every bias consumer and make reconcile version-aware
+    - Served 3A, shadow 3A, Step 4 and R7.4 skip stale tallies; reconcile keeps old rows out of the raw and crowd tallies and restarts a stale tally on its first current-version sample. Tests: `predictionWaitBiasPromotion.test.ts`, `forecastBiasCorrection.test.ts`, `waitForecastAccuracy.test.ts`, `crowdForecastReconcileVersion.test.ts`, `crowdModelVersionTransition.test.ts` (Property 30, with both mutation checks run).
+    - _Requirements: 21.7, 21.8, 20.6, 7.4_
+  - [x] 25.8 Spec and docs
+    - Requirement 21 and the R2.5 / R7.4 / R20.6 notes, Properties 28-30, the migration 0083 section, the Configuration & Constants bullet, the Forecast Model paragraph, the Testing Strategy entries, this task and waves 37-40; `docs/features.md` Crowd Calendar and Wait forecasting rows and snapshot line. No README, `.env.example` or `render.yaml` change (no env var, script or endpoint added).
+    - _Requirements: 21.9_
+
 ## Task Dependency Graph
 
 ```json
@@ -390,7 +416,11 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     { "id": 33, "tasks": ["23.1"] },
     { "id": 34, "tasks": ["24.1", "24.2", "24.3"] },
     { "id": 35, "tasks": ["24.4", "24.5"] },
-    { "id": 36, "tasks": ["24.6"] }
+    { "id": 36, "tasks": ["24.6"] },
+    { "id": 37, "tasks": ["25.1", "25.2", "25.5"] },
+    { "id": 38, "tasks": ["25.3", "25.6"] },
+    { "id": 39, "tasks": ["25.4", "25.7"] },
+    { "id": 40, "tasks": ["25.8"] }
   ]
 }
 ```

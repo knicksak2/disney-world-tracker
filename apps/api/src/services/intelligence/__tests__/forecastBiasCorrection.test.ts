@@ -46,6 +46,7 @@ interface AccuracyRow {
   mae: number;
   bias: number;
   sample_count: number;
+  model_version?: number;
 }
 
 /**
@@ -154,6 +155,20 @@ describe('Feature: crowd-calendar — measured bias reaches the published foreca
     // forecast below 0.4.
     expect(corrected).toBeGreaterThanOrEqual(0.4);
     expect(corrected).toBeLessThanOrEqual(3.0);
+  });
+
+  // R21.7: the deploy-time MK tally was measured on the inflated pre-R21 model.
+  it('never applies a bias measured on an earlier crowd model; applies it once current', async () => {
+    const service = makeService([
+      { park: 'Magic Kingdom', lead_days: 7, mae: 0.3, bias: 0.25, sample_count: 130, model_version: 1 },
+    ]);
+    const raw = await service.getRawForecast('Magic Kingdom', TARGET);
+    expect(await service.getCalibratedForecast('Magic Kingdom', TARGET)).toBe(raw);
+
+    const current = makeService([
+      { park: 'Magic Kingdom', lead_days: 7, mae: 0.3, bias: 0.25, sample_count: 130, model_version: 2 },
+    ]);
+    expect(await current.getCalibratedForecast('Magic Kingdom', TARGET)).toBeCloseTo(raw - 0.25, 6);
   });
 
   it('degrades to the uncorrected forecast when the accuracy store is unavailable', async () => {
