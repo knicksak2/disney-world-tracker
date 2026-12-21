@@ -14,6 +14,12 @@ import {
 import { forecastIndex, selectComparableIndices } from './crowdForecast.js';
 import { applyBiasCorrection } from './calibration.js';
 import { seasonalPrior } from './seasonalPrior.js';
+import {
+  buildForecastFeatures,
+  effectiveSeasonalPrior,
+  scheduleDateKey,
+  TYPICAL_INPUT_WINDOW_DAYS,
+} from './crowdFactorInputs.js';
 import { getETDayOfWeek, minutesFromMidnightETToISO, normalizeShowtimeEntries } from './showtimePatterns.js';
 import type { WaitSnapshot, CrowdCalendarDayDTO, ParkCrowdSummary, WaitInsightsDTO } from '@dwt/shared';
 import type { Park } from '@dwt/shared';
@@ -106,15 +112,13 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       }
     }
 
-    // Otherwise use forecast based on schedule and seasonal features
-    const schedRows = await repo.getParkScheduleSignals(park, date, date);
-    const s = schedRows.length > 0 ? schedRows[0]! : null;
-    
-    // Estimate open hours
-    let openHours = 12;
-    if (s && s.open_time && s.close_time) {
-      openHours = (s.close_time.getTime() - s.open_time.getTime()) / 3600000;
-    }
+    // Otherwise use forecast based on schedule and seasonal features. One read
+    // covers the target day and its trailing window (R21.1, R21.2).
+    const schedRows = await repo.getParkScheduleSignals(
+      park,
+      new Date(date.getTime() - TYPICAL_INPUT_WINDOW_DAYS * 86400000),
+      date,
+    );
     
     const seasonVal = seasonalPrior(date.toISOString().split('T')[0]!);
     
@@ -138,30 +142,29 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       if (indices.length > 0 && indices[0]!.sample_count > 5) {
         const observedToday = indices[0]!.crowd_index;
         const todaySeasonVal = seasonalPrior(clockDateStr);
-        // Approximation of today's baseline forecast
+        const todayRow = schedRows.find((r) => scheduleDateKey(r.date) === clockDateStr);
+        const todayHasLlPrice = (todayRow?.ll_multipass_price_cents ?? 0) > 0;
+        // Approximation of today's baseline forecast: neutral LL and hours
+        // terms, with the same prior treatment as the target (R21.3, R21.4).
         const todayForecast = forecastIndex({
           typicalContinuous: 1.0,
           openHours: 12, typicalOpenHours: 12, extendedEvening: false,
-          seasonalPriorValue: todaySeasonVal,
+          seasonalPriorValue: effectiveSeasonalPrior(todaySeasonVal, todayHasLlPrice),
           comparableSampleCount: 0, biasCorrection: 0
         });
         biasCorrection = todayForecast - observedToday;
       }
     }
     
-    // Use forecastIndex pure math
-    const raw = forecastIndex({
-      typicalContinuous: 1.0,
-      llMultipassPrice: s?.ll_multipass_price_cents ? s.ll_multipass_price_cents / 100 : null,
-      trailingMedianPrice: 25, // Fallback typical price
-      openHours,
-      typicalOpenHours: 12,
-      extendedEvening: s?.extended_evening ?? false,
+    // Use forecastIndex pure math with per-park typical inputs (R21)
+    const raw = forecastIndex(buildForecastFeatures({
+      targetDateKey: dateStr,
+      scheduleRows: schedRows,
       seasonalPriorValue: seasonVal,
       historyEstimate,
       comparableSampleCount: comparables.length,
-      biasCorrection
-    });
+      biasCorrection,
+    }));
 
     return raw;
   }

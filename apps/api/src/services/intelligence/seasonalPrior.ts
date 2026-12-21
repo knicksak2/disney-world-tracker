@@ -77,8 +77,10 @@ export function seasonalPrior(dateStr: string): number {
   const laborDay = getNthWeekday(year, 8, 1, 1);
   if (Math.abs(time - laborDay.getTime()) < 3 * 86400000) return 1.3;
   
-  // Off-peak (September, January after break)
-  if (month === 8 || (month === 0 && day > 5)) return 0.8;
+  // Off-peak (January after the break). September is ordinary (1.0) per
+  // crowd-calendar R21.5: observed September crowds ran 0.97-1.05x the
+  // ordinary Oct-Dec days at all four parks in 2026.
+  if (month === 0 && day > 5) return 0.8;
 
   return 1.0;
 }

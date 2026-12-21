@@ -79,36 +79,44 @@ describe('Prediction Blending (Task 4.4)', () => {
     const h14 = waits.find(w => w.hour === 14);
     expect(h14).toBeDefined();
     
-    // Calculate expected value:
+    // Calculate expected value (crowd-calendar R21 inputs):
     //
     // forecastIndex features:
-    //   llMultiplier = clamp(2900/100 / 25, 0.7, 1.4) = clamp(1.16, 0.7, 1.4) = 1.16
-    //   hoursMultiplier = clamp(12/12, 0.9, 1.2) = 1.0
+    //   llMultiplier = 1.0 (the only schedule row is the target day, so the
+    //     trailing 28-day median price has < 14 days and the LL term is neutral)
+    //   hoursMultiplier = 1.0 (12 h day, no trailing median → typical = own hours)
     //   eveningMultiplier = 1.1
-    //   seasonalPrior (Jan 2) ≈ 1.6 (winter break)
-    //   featureModel = 1.0 * 1.16 * 1.0 * 1.1 * 1.6 ≈ 2.0416
+    //   seasonalPrior (Jan 2) = 1.6 (winter break), priced day → 1.6^0.5 ≈ 1.26491 (R2.5)
+    //   featureModel = 1.0 * 1.0 * 1.0 * 1.1 * 1.26491 ≈ 1.39140
     //   historyEstimate = avg(1.5, 1.6) = 1.55
     //   w = min(1, 2/20) = 0.1
-    //   finalForecast = 0.1*1.55 + 0.9*2.0416 ≈ 1.9924
-    //   crowdMultiplier = clamp(1.9924/1.0, 0.4, 2.0) ≈ 1.9924
+    //   finalForecast = 0.1*1.55 + 0.9*1.39140 ≈ 1.40726
+    //   crowdMultiplier = clamp(1.40726/1.0, 0.4, 2.0) ≈ 1.40726
     //
-    // rawWait = 45 * 1.9924 = 89.66
+    // rawWait = 45 * 1.40726 = 63.33
     //
     // weatherAdjustment(1.15, 'rain') = clamp(1.15, 0.75, 1.25) = 1.15
-    // adjustedWait = 89.66 * 1.15 = 103.11 → round = 103
+    // adjustedWait = 63.33 * 1.15 = 72.83 → round = 73
     //
     // Without weather (sensitivity = null → adjustment = 1.0):
-    // rawWait = 45 * 1.9924 ≈ 89.66 → round = 90
-    
-    // Verify weather made a difference (wait > no-weather wait)
-    expect(h14!.predictedWaitMinutes).toBeGreaterThan(90);
+    // rawWait = 45 * 1.40726 ≈ 63.33 → round = 63
+    expect(h14!.predictedWaitMinutes).toBe(73);
     
     // Also test a hour with NO shape bucket (falls through to parkTypical * multiplier)
     const h0 = waits.find(w => w.hour === 0);
     expect(h0).toBeDefined();
     // expTypicalWait = 45 (avg of the single shape row), parkTypical * multiplier * weather
-    // = 45 * 1.9924 * 1.15 ≈ 103 (same as h14 since only 1 shape row → same typical)
+    // = 45 * 1.40726 * 1.15 ≈ 73 (same as h14 since only 1 shape row → same typical)
     expect(h0!.predictedWaitMinutes).toBeGreaterThan(0);
+
+    // The same day with no learned weather sensitivity: weather makes the difference.
+    const noWeather = createPredictionService({
+      repo: { ...fakeRepo, getWeatherSensitivities: async () => [] },
+      weatherClient: fakeWeatherClient,
+      now: () => new Date('2024-01-01T12:00:00Z'),
+    });
+    const noWeatherSnap = await noWeather.getDaySnapshot(['exp1'], 'Magic Kingdom', new Date('2024-01-02T00:00:00Z'));
+    expect(noWeatherSnap['exp1']!.waits.find(w => w.hour === 14)!.predictedWaitMinutes).toBe(63);
   });
 
   it('returns 1.0 weather adjustment when no sensitivity data exists', async () => {
