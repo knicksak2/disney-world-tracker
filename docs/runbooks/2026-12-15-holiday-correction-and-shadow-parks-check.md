@@ -150,24 +150,47 @@ Expect thin data: about 3–4 weeks of clean rows, fewest at lead 7. Many rides 
 ## Record here
 
 ```
-Date run:
+Date run: 2026-12-19 (4 days late), against hosted Neon (.env.dev), read-only.
 FIX_DATE / PROMOTION_DATE / promoted parks / raw columns used:
+  FIX_DATE = 2026-11-13T06:00:00Z. PROMOTION_DATE, promoted parks, raw columns: n/a.
+  The MK/HS 3A promotion has NOT shipped (no commit after 4c25bbd); all four parks are
+  still in shadow. Data health: last capture 2026-12-19 12:00 UTC, 31 capture days since
+  FIX_DATE, 17,280 log rows post-fix, 5,345 scored, last scored date 2026-12-18.
 
-Step 0 — unpaired batches after fix:  EPCOT ____  AK ____   (expected 0)
+Step 0 — unpaired batches after fix:  EPCOT 0  AK 0   (expected 0)
+  Also 0 at MK (1,910 batches) and HS (972). Every post-fix batch at every park is a
+  constant 3A offset (EPCOT 648, AK 748); no Step 4 batches. The pairing fix is live.
 
-Step 1 — MK/HS, corrected vs raw MAE by lead:
-  MK  lead 1: ____ / ____   lead 3: ____ / ____   lead 7: ____ / ____
-  HS  lead 1: ____ / ____   lead 3: ____ / ____   lead 7: ____ / ____
-  Weekly: any week where the gap reversed? ____
-  Bias scored on raw output (no self-cancelling)?  yes / no / unclear
-  Decision: keep / roll back <park> / investigate
+Step 1 — SKIPPED as written: promotion not shipped, so there is no corrected-vs-raw pair.
+  Stand-in: Step 2's shadow queries run for MK/HS (served / challenger MAE, post-fix):
+  MK  lead 1: 16.58 / 10.66   lead 3: 16.07 / 11.52   lead 7: 17.57 / 11.17   rides 14 better / 1 worse
+  HS  lead 1: 17.86 / 13.95   lead 3: 19.59 / 16.07   lead 7: 21.24 / 16.31   rides 9 better / 0 worse
+  Bias served / challenger: MK about +13 to +15 / +0.5 to +1.6; HS about +13 to +17 / +3 to +7.
+  Weekly: challenger better every week at MK (Thanksgiving week 20.73 / 15.28). HS tied
+  in the week of 2026-12-07 (13.83 / 13.83), better in every other week.
+  Bias scored on raw output (no self-cancelling)?  n/a (not promoted)
+  Decision: the November "promote 3A for MK and HS" decision is reconfirmed on holiday
+  data. Still needs building.
 
 Step 2 — EPCOT/AK, served vs challenger MAE by lead (post-fix only):
-  EPCOT lead 1: ____ / ____   lead 3: ____ / ____   lead 7: ____ / ____   better/worse rides: ____
-  AK    lead 1: ____ / ____   lead 3: ____ / ____   lead 7: ____ / ____   better/worse rides: ____
-  Direction: positive / no signal / negative   (per park)
+  EPCOT lead 1: 22.83 / 17.29   lead 3: 23.25 / 18.55   lead 7: 26.46 / 21.52   better/worse rides: 6/0 at every lead
+  AK    lead 1: 12.27 / 11.89   lead 3: 12.05 / 11.85   lead 7: 12.88 / 12.57   better/worse rides: 4/3 at every lead
+  Rows per ride: EPCOT min 30 (avg 52-57), AK min 29 (avg 34-35).
+  Weekly EPCOT (served / challenger): 11-16 29.05/21.36, 11-23 36.80/28.30, 11-30 19.27/13.53,
+    12-07 12.42/12.59, 12-14 16.01/16.57. The gain sits in the Thanksgiving weeks; the
+    last two weeks are flat to slightly worse.
+  Weekly AK: 11-23 17.65/18.01 (worse), 11-30 8.77/7.83, 12-07 8.04/7.79, 12-14 12.59/11.13.
+  Direction: EPCOT positive on holiday data, but it fades in December. AK no signal (gain
+    of about 0.2-0.4 min, 4 of 7 rides). Neither is a November-style negative read.
 
-Action taken this run:
-Next check-in date (January, non-holiday data):
+Action taken this run: none (observation only; no code or spec changed).
+Next check-in date (January, non-holiday data): about 2027-01-20 to 2027-01-27, after the
+  holiday weeks age out. Judge EPCOT/AK on rows dated 2027-01-05 onward.
 Anything anomalous:
+  1. Served bias is large and positive at every park (MK/HS +13 to +17, EPCOT +19 to +23,
+     AK +4 to +6). Served MAE at EPCOT (about 23) is well above November's 14, so holiday
+     crowds widened the base model's error at every park.
+  2. November said AK was worse at every lead on clean 3A rows. Post-fix AK is roughly flat.
+     November's clean-row read probably still carried noise from the pairing bug.
+  3. Step 4 wrote no rows post-fix, as expected (3A owns the shared column).
 ```
