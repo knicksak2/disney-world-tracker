@@ -1,0 +1,16 @@
+
+> disney-world-tracker@0.0.0 typecheck
+> npm run typecheck --workspaces --if-present
+
+
+> @dwt/api@0.0.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+> @dwt/mobile@0.0.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+> @dwt/shared@0.0.0 typecheck
+> tsc -p tsconfig.json --noEmit
+

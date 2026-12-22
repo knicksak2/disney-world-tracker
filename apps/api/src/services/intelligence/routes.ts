@@ -17,6 +17,7 @@ const calendarQuerySchema = z.object({
   park: parkSchema.optional(),
   from: isoDateSchema,
   to: isoDateSchema,
+  includeRideSignals: z.enum(['true', 'false']).optional(),
 });
 
 const experienceParamsSchema = z.object({
@@ -130,6 +131,21 @@ export function intelligenceRoutes(options: IntelligenceRoutesOptions): FastifyP
       }
 
       const selectedPark = query.park ?? 'Magic Kingdom';
+      const includeRideSignals =
+        query.includeRideSignals !== undefined
+          ? query.includeRideSignals === 'true'
+          : query.from === query.to;
+
+      if (typeof options.predictionService.getCrowdCalendarRange === 'function') {
+        const days = await options.predictionService.getCrowdCalendarRange(
+          selectedPark,
+          fromDate,
+          toDate,
+          { includeRideSignals },
+        );
+        return { days };
+      }
+
       const dates: Date[] = [];
       const current = new Date(fromDate);
       while (current <= toDate) {
@@ -137,16 +153,6 @@ export function intelligenceRoutes(options: IntelligenceRoutesOptions): FastifyP
         current.setUTCDate(current.getUTCDate() + 1);
       }
 
-      // Each day's `getCrowdCalendarDay` was previously awaited one at a time —
-      // for the mobile Crowd_Calendar's ~70-day query window that meant up to 70
-      // sequential round trips of DB work, which is what made the screen slow
-      // to load. The days are independent (each computes its own park+date
-      // forecast/signals), so they are fetched with bounded concurrency instead
-      // of full sequential `await`. Bounded — not `Promise.all` over the whole
-      // range — so a 90-day request doesn't fire more concurrent DB work than
-      // the process's connection pool (`db/pool.ts`, `max: 10`) can actually use
-      // at once; excess would just queue at the pool level anyway, but bounding
-      // it explicitly keeps a single request from monopolizing the shared pool.
       const days = await mapWithConcurrency(dates, CROWD_CALENDAR_CONCURRENCY, (date) =>
         options.predictionService.getCrowdCalendarDay(selectedPark, date),
       );
@@ -173,13 +179,18 @@ export function intelligenceRoutes(options: IntelligenceRoutesOptions): FastifyP
       return insights;
     });
 
-    app.get('/weather/current', { preHandler: [options.requireSession] }, async () => {
-      const weather = await options.weatherClient.getWDWWeather();
-      return {
-        current: weather.current
-          ? { tempF: weather.current.temp_f, condition: weather.current.condition }
-          : null,
-      };
+    app.get('/weather/current', { preHandler: [options.requireSession] }, async (request) => {
+      try {
+        const weather = await options.weatherClient.getWDWWeather();
+        return {
+          current: weather.current
+            ? { tempF: weather.current.temp_f, condition: weather.current.condition }
+            : null,
+        };
+      } catch (err) {
+        request.log.warn({ err }, 'Weather fetch failed; degrading to null');
+        return { current: null };
+      }
     });
   };
 }

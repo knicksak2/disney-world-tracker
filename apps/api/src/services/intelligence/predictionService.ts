@@ -1,5 +1,12 @@
-import type { IntelligenceRepo, ShowTimePatternRow, WaitForecastAccuracyRow } from './IntelligenceRepo.js';
-import type { WeatherClient } from './weatherClient.js';
+import type {
+  ForecastAccuracyRow,
+  IntelligenceRepo,
+  ParkCrowdIndexRow,
+  ScheduleSignalRow,
+  ShowTimePatternRow,
+  WaitForecastAccuracyRow,
+} from './IntelligenceRepo.js';
+import type { WeatherClient, WeatherResult } from './weatherClient.js';
 import { createLogger } from '../../logger.js';
 import { wdwToday, wdwMinutesFromMidnight } from '../trips/wdwClock.js';
 import {
@@ -71,6 +78,16 @@ export interface PredictionService {
   getCrowdMultiplier(park: string, date: Date): Promise<number>;
   getCrowdCalendarDay(park: string, date: Date): Promise<CrowdCalendarDayDTO>;
   /**
+   * Batched range read for `GET /crowd-calendar`. Optional on the interface so
+   * structural fakes stay valid; the real service always provides it.
+   */
+  getCrowdCalendarRange?(
+    park: string,
+    fromDate: Date,
+    toDate: Date,
+    options?: { includeRideSignals?: boolean },
+  ): Promise<CrowdCalendarDayDTO[]>;
+  /**
    * The UNCALIBRATED continuous forecast ratio (1.0 = typical, clamped to
    * [0.4, 3.0]) — the model's own output, with no measured bias applied.
    * This is what the wait path consumes (R7.7).
@@ -87,6 +104,176 @@ export interface PredictionService {
    */
   getCalibratedForecast(park: string, date: Date): Promise<number>;
   getWaitInsights(experienceId: string, date: Date): Promise<WaitInsightsDTO | null>;
+}
+
+const PARK_TYPICAL_STANDBY_MINUTES: Record<string, number> = {
+  'Magic Kingdom': 32,
+  'EPCOT': 28,
+  'Hollywood Studios': 38,
+  'Animal Kingdom': 26,
+};
+
+const WDW_THEME_PARKS: readonly Park[] = [
+  'Magic Kingdom',
+  'EPCOT',
+  'Hollywood Studios',
+  'Animal Kingdom',
+];
+
+function defaultParkHoursISO(park: string, dateStr: string): { openTime: string; closeTime: string } {
+  let defaultOpenHour = 9;
+  let defaultCloseHour = 21;
+  if (park === 'Magic Kingdom') {
+    defaultOpenHour = 9;
+    defaultCloseHour = 22;
+  } else if (park === 'Animal Kingdom') {
+    defaultOpenHour = 8;
+    defaultCloseHour = 18;
+  }
+  return {
+    openTime: new Date(`${dateStr}T${String(defaultOpenHour).padStart(2, '0')}:00:00-04:00`).toISOString(),
+    closeTime: new Date(`${dateStr}T${String(defaultCloseHour).padStart(2, '0')}:00:00-04:00`).toISOString(),
+  };
+}
+
+function tagFestival(park: string, dateStr: string, ticketedEvent: boolean): string | undefined {
+  const [, monthStr, dayNumStr] = dateStr.split('-');
+  const monthNum = parseInt(monthStr ?? '0', 10);
+  const dayNum = parseInt(dayNumStr ?? '0', 10);
+  if (park === 'EPCOT') {
+    if ((monthNum === 8 && dayNum >= 25) || monthNum === 9 || monthNum === 10 || (monthNum === 11 && dayNum <= 22)) {
+      return 'Food & Wine Festival';
+    } else if ((monthNum === 11 && dayNum >= 25) || monthNum === 12) {
+      return 'Festival of the Holidays';
+    } else if ((monthNum === 1 && dayNum >= 15) || (monthNum === 2 && dayNum <= 22)) {
+      return 'Festival of the Arts';
+    } else if (monthNum >= 3 && monthNum <= 6) {
+      return 'Flower & Garden Festival';
+    }
+  } else if (park === 'Magic Kingdom' && ticketedEvent) {
+    if (monthNum >= 8 && monthNum <= 10) {
+      return "Mickey's Not-So-Scary Halloween Party";
+    } else if (monthNum >= 11 && monthNum <= 12) {
+      return "Mickey's Very Merry Christmas Party";
+    }
+  }
+  return undefined;
+}
+
+function pickMeasuredBias(
+  accuracies: readonly ForecastAccuracyRow[],
+  date: Date,
+  clockMs: number,
+): number | null {
+  // R21.7: a tally measured on an earlier crowd model is never applied.
+  const scored = accuracies.filter(
+    (a) => a.sample_count > 0 && Number.isFinite(a.bias) && isCurrentCrowdModelVersion(a.model_version),
+  );
+  if (scored.length === 0) return null;
+
+  const leadDays = Math.max(0, Math.round((date.getTime() - clockMs) / 86400000));
+  let best = scored[0]!;
+  for (const candidate of scored) {
+    if (Math.abs(candidate.lead_days - leadDays) < Math.abs(best.lead_days - leadDays)) {
+      best = candidate;
+    }
+  }
+  return best.bias;
+}
+
+function extractWeatherForDate(
+  wResult: WeatherResult | null,
+  dateStr: string,
+): { tempMaxF: number; tempMinF: number; condition: string; precipProbability?: number } | undefined {
+  if (!wResult?.forecast) return undefined;
+  const match = wResult.forecast.find((f) => f.date.toISOString().split('T')[0] === dateStr);
+  if (!match) return undefined;
+  return {
+    tempMaxF: Math.round(match.temp_max_f),
+    tempMinF: Math.round(match.temp_min_f),
+    condition: match.condition,
+    ...(match.precip != null ? { precipProbability: Math.min(100, Math.round(match.precip * 100)) } : {}),
+  };
+}
+
+function inComparableMonthWindow(rowDate: Date, targetDateEastern: Date): boolean {
+  const rowMonth = rowDate.getUTCMonth() + 1;
+  const targetMonth = targetDateEastern.getMonth() + 1;
+  const monthLow = targetMonth === 1 ? 12 : targetMonth - 1;
+  const monthHigh = targetMonth === 12 ? 1 : targetMonth + 1;
+  if (monthLow > monthHigh) {
+    return rowMonth === monthLow || rowMonth === targetMonth || rowMonth === monthHigh;
+  }
+  return rowMonth >= monthLow && rowMonth <= monthHigh;
+}
+
+function computeRawForecastFromPrefetched(params: {
+  date: Date;
+  clockNow: Date;
+  clockDateStr: string;
+  exactIndex: ParkCrowdIndexRow | undefined;
+  todayIndex: ParkCrowdIndexRow | undefined;
+  parkScheduleRows: readonly ScheduleSignalRow[];
+  parkCrowdRows: readonly ParkCrowdIndexRow[];
+}): number {
+  const { date, clockNow, clockDateStr, exactIndex, todayIndex, parkScheduleRows, parkCrowdRows } = params;
+  const dateStr = date.toISOString().split('T')[0]!;
+
+  if (
+    exactIndex &&
+    exactIndex.crowd_index != null &&
+    (exactIndex.source === 'seed' || exactIndex.sample_count > 5 || dateStr <= clockDateStr)
+  ) {
+    return exactIndex.crowd_index;
+  }
+
+  const windowStartKey = scheduleDateKey(new Date(date.getTime() - TYPICAL_INPUT_WINDOW_DAYS * 86400000));
+  const schedRows = parkScheduleRows.filter((r) => {
+    const key = scheduleDateKey(r.date);
+    return key >= windowStartKey && key <= dateStr;
+  });
+
+  const seasonVal = seasonalPrior(dateStr);
+  const targetDateEastern = new Date(`${dateStr}T12:00:00-04:00`);
+  const comparableRows = parkCrowdRows
+    .map((r) => ({ date: new Date(r.date), crowd_index: r.crowd_index }))
+    .filter((r) => inComparableMonthWindow(r.date, targetDateEastern));
+  const comparables = selectComparableIndices(targetDateEastern, comparableRows);
+  let historyEstimate: number | null = null;
+  if (comparables.length > 0) {
+    historyEstimate = comparables.reduce((a, b) => a + b, 0) / comparables.length;
+  }
+
+  // Live correction for today/tomorrow (R4.3)
+  let biasCorrection = 0;
+  const diffHours = (date.getTime() - clockNow.getTime()) / 3600000;
+  if (diffHours >= -24 && diffHours <= 48 && todayIndex && todayIndex.sample_count > 5) {
+    const observedToday = todayIndex.crowd_index;
+    const todaySeasonVal = seasonalPrior(clockDateStr);
+    const todayRow = schedRows.find((r) => scheduleDateKey(r.date) === clockDateStr);
+    const todayHasLlPrice = (todayRow?.ll_multipass_price_cents ?? 0) > 0;
+    const todayForecast = forecastIndex({
+      typicalContinuous: 1.0,
+      openHours: 12,
+      typicalOpenHours: 12,
+      extendedEvening: false,
+      seasonalPriorValue: effectiveSeasonalPrior(todaySeasonVal, todayHasLlPrice),
+      comparableSampleCount: 0,
+      biasCorrection: 0,
+    });
+    biasCorrection = todayForecast - observedToday;
+  }
+
+  return forecastIndex(
+    buildForecastFeatures({
+      targetDateKey: dateStr,
+      scheduleRows: schedRows,
+      seasonalPriorValue: seasonVal,
+      historyEstimate,
+      comparableSampleCount: comparables.length,
+      biasCorrection,
+    }),
+  );
 }
 
 export function createPredictionService(deps: PredictionServiceDeps): PredictionService {
@@ -207,28 +394,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
   async function measuredBiasFor(park: string, date: Date): Promise<number | null> {
     try {
       const accuracies = await repo.getForecastAccuracies(park);
-      // R21.7: a tally measured on an earlier crowd model is never applied.
-      const scored = accuracies.filter(
-        (a) => a.sample_count > 0 && Number.isFinite(a.bias) && isCurrentCrowdModelVersion(a.model_version),
-      );
-      if (scored.length === 0) return null;
-
-      const leadDays = Math.max(
-        0,
-        Math.round((date.getTime() - clock().getTime()) / 86400000),
-      );
-
-      // Accuracy is tracked only at the captured lead times, so pick the
-      // nearest one rather than requiring an exact match.
-      let best = scored[0]!;
-      for (const candidate of scored) {
-        if (
-          Math.abs(candidate.lead_days - leadDays) < Math.abs(best.lead_days - leadDays)
-        ) {
-          best = candidate;
-        }
-      }
-      return best.bias;
+      return pickMeasuredBias(accuracies, date, clock().getTime());
     } catch (err) {
       // Calibration is an improvement, never a dependency: an unavailable
       // accuracy store must degrade to the uncorrected forecast.
@@ -237,7 +403,8 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
     }
   }
 
-  const service: PredictionService & Required<Pick<PredictionService, 'getDaySnapshotWithRaw'>> = {
+  const service: PredictionService &
+    Required<Pick<PredictionService, 'getDaySnapshotWithRaw' | 'getCrowdCalendarRange'>> = {
     async getRawForecast(park: string, date: Date): Promise<number> {
       return computeRawForecast(park, date);
     },
@@ -570,21 +737,9 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       const rawForecast = await computeCalibratedForecast(park, date);
       
       const dateStr = date.toISOString().split('T')[0]!;
-      let defaultOpenHour = 9;
-      let defaultCloseHour = 21;
-      if (park === 'Magic Kingdom') {
-        defaultOpenHour = 9;
-        defaultCloseHour = 22;
-      } else if (park === 'Animal Kingdom') {
-        defaultOpenHour = 8;
-        defaultCloseHour = 18;
-      }
-
-      const defaultOpenTime = new Date(`${dateStr}T${String(defaultOpenHour).padStart(2, '0')}:00:00-04:00`).toISOString();
-      const defaultCloseTime = new Date(`${dateStr}T${String(defaultCloseHour).padStart(2, '0')}:00:00-04:00`).toISOString();
-
-      const openTime = s?.open_time ? s.open_time.toISOString() : defaultOpenTime;
-      const closeTime = s?.close_time ? s.close_time.toISOString() : defaultCloseTime;
+      const defaults = defaultParkHoursISO(park, dateStr);
+      const openTime = s?.open_time ? s.open_time.toISOString() : defaults.openTime;
+      const closeTime = s?.close_time ? s.close_time.toISOString() : defaults.closeTime;
 
       // R7.5 — predicted-versus-actual, honestly.
       //
@@ -604,13 +759,6 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       let forecastAccuracy:
         | { meanAbsoluteErrorLevels: number; leadDays: number; sampleCount: number }
         | undefined;
-
-      const PARK_TYPICAL_STANDBY_MINUTES: Record<string, number> = {
-        'Magic Kingdom': 32,
-        'EPCOT': 28,
-        'Hollywood Studios': 38,
-        'Animal Kingdom': 26,
-      };
 
       const clockDateStr = wdwToday(clock());
       const isPastOrToday = dateStr <= clockDateStr;
@@ -673,7 +821,6 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       }
 
       // R6.2: per-park comparison across all 4 theme parks on this date
-      const WDW_THEME_PARKS: Park[] = ['Magic Kingdom', 'EPCOT', 'Hollywood Studios', 'Animal Kingdom'];
       const allParks: ParkCrowdSummary[] = await Promise.all(
         WDW_THEME_PARKS.map(async (p) => {
           if (p === park) {
@@ -707,46 +854,14 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
       if (deps.weatherClient && typeof deps.weatherClient.getWDWWeather === 'function') {
         try {
           const wResult = await deps.weatherClient.getWDWWeather();
-          if (wResult?.forecast) {
-            const match = wResult.forecast.find(
-              (f) => f.date.toISOString().split('T')[0] === dateStr,
-            );
-            if (match) {
-              weather = {
-                tempMaxF: Math.round(match.temp_max_f),
-                tempMinF: Math.round(match.temp_min_f),
-                condition: match.condition,
-                ...(match.precip != null ? { precipProbability: Math.min(100, Math.round(match.precip * 100)) } : {}),
-              };
-            }
-          }
+          weather = extractWeatherForDate(wResult, dateStr);
         } catch (_err) {
           // Weather fetch is best effort
         }
       }
 
       // Known festival and event window tagging
-      let festival: string | undefined;
-      const [, monthStr, dayNumStr] = dateStr.split('-');
-      const monthNum = parseInt(monthStr ?? '0', 10);
-      const dayNum = parseInt(dayNumStr ?? '0', 10);
-      if (park === 'EPCOT') {
-        if ((monthNum === 8 && dayNum >= 25) || monthNum === 9 || monthNum === 10 || (monthNum === 11 && dayNum <= 22)) {
-          festival = 'Food & Wine Festival';
-        } else if ((monthNum === 11 && dayNum >= 25) || monthNum === 12) {
-          festival = 'Festival of the Holidays';
-        } else if ((monthNum === 1 && dayNum >= 15) || (monthNum === 2 && dayNum <= 22)) {
-          festival = 'Festival of the Arts';
-        } else if (monthNum >= 3 && monthNum <= 6) {
-          festival = 'Flower & Garden Festival';
-        }
-      } else if (park === 'Magic Kingdom' && s?.ticketed_event) {
-        if (monthNum >= 8 && monthNum <= 10) {
-          festival = "Mickey's Not-So-Scary Halloween Party";
-        } else if (monthNum >= 11 && monthNum <= 12) {
-          festival = "Mickey's Very Merry Christmas Party";
-        }
-      }
+      const festival = tagFestival(park, dateStr, s?.ticketed_event ?? false);
 
       // Populate rideSignals for experiences in this park
       let rideSignals: Array<{
@@ -834,6 +949,338 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
         ...(festival ? { festival } : {}),
         ...(rideSignals && rideSignals.length > 0 ? { rideSignals } : {}),
       };
+    },
+
+    async getCrowdCalendarRange(
+      park: string,
+      fromDate: Date,
+      toDate: Date,
+      options?: { includeRideSignals?: boolean },
+    ): Promise<CrowdCalendarDayDTO[]> {
+      const includeRideSignals = options?.includeRideSignals ?? true;
+      if (fromDate > toDate) return [];
+
+      const dates: Date[] = [];
+      const cursor = new Date(fromDate);
+      while (cursor <= toDate) {
+        dates.push(new Date(cursor));
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+
+      const canBatch =
+        typeof repo.getParkCrowdIndicesForParksAndMonths === 'function' &&
+        typeof repo.getParkScheduleSignalsForParks === 'function' &&
+        typeof repo.getForecastAccuraciesForParks === 'function';
+
+      if (!canBatch) {
+        const results: CrowdCalendarDayDTO[] = [];
+        for (const d of dates) {
+          const day = await service.getCrowdCalendarDay(park, d);
+          if (!includeRideSignals && 'rideSignals' in day) {
+            const { rideSignals: _omitted, ...rest } = day;
+            results.push(rest);
+          } else {
+            results.push(day);
+          }
+        }
+        return results;
+      }
+
+      const parksToFetch = Array.from(new Set([park, ...WDW_THEME_PARKS]));
+      const clockNow = clock();
+      const clockMs = clockNow.getTime();
+      const clockDateStr = wdwToday(clockNow);
+      const todayDate = new Date(`${clockDateStr}T00:00:00Z`);
+
+      const monthSet = new Set<number>();
+      for (const d of dates) {
+        const m = d.getUTCMonth() + 1;
+        monthSet.add(m === 1 ? 12 : m - 1);
+        monthSet.add(m);
+        monthSet.add(m === 12 ? 1 : m + 1);
+      }
+      monthSet.add(todayDate.getUTCMonth() + 1);
+
+      const schedFrom = new Date(
+        Math.min(fromDate.getTime() - TYPICAL_INPUT_WINDOW_DAYS * 86400000, todayDate.getTime()),
+      );
+      const schedTo = new Date(Math.max(toDate.getTime(), todayDate.getTime()));
+
+      const fromDateStr = fromDate.toISOString().split('T')[0]!;
+      const toDateStr = toDate.toISOString().split('T')[0]!;
+      const pastEnd = toDateStr <= clockDateStr ? toDate : todayDate;
+
+      const [crowdIndices, scheduleRows, accuracyRows, capturedRows, weatherResult] =
+        await Promise.all([
+          repo.getParkCrowdIndicesForParksAndMonths(parksToFetch, Array.from(monthSet)),
+          repo.getParkScheduleSignalsForParks(parksToFetch, schedFrom, schedTo),
+          Promise.resolve()
+            .then(() => repo.getForecastAccuraciesForParks(parksToFetch))
+            .catch((err: unknown) => {
+              logger.warn?.({ err, park }, 'Could not read forecast accuracies for calendar range');
+              return [] as ForecastAccuracyRow[];
+            }),
+          fromDateStr <= clockDateStr && typeof repo.getCapturedForecastsForRange === 'function'
+            ? Promise.resolve()
+                .then(() => repo.getCapturedForecastsForRange(park, fromDate, pastEnd))
+                .catch(() => [] as Array<{ date: Date | string; forecast_index: number; lead_days: number; forecasted_at: Date }>)
+            : Promise.resolve([] as Array<{ date: Date | string; forecast_index: number; lead_days: number; forecasted_at: Date }>),
+          deps.weatherClient && typeof deps.weatherClient.getWDWWeather === 'function'
+            ? Promise.resolve()
+                .then(() => deps.weatherClient.getWDWWeather())
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+      const crowdByPark = new Map<string, ParkCrowdIndexRow[]>();
+      const crowdByParkDate = new Map<string, ParkCrowdIndexRow>();
+      for (const row of crowdIndices) {
+        const list = crowdByPark.get(row.park) ?? [];
+        list.push(row);
+        crowdByPark.set(row.park, list);
+        crowdByParkDate.set(`${row.park}|${scheduleDateKey(row.date)}`, row);
+      }
+
+      const schedByPark = new Map<string, ScheduleSignalRow[]>();
+      const schedByParkDate = new Map<string, ScheduleSignalRow>();
+      for (const row of scheduleRows) {
+        const list = schedByPark.get(row.park) ?? [];
+        list.push(row);
+        schedByPark.set(row.park, list);
+        schedByParkDate.set(`${row.park}|${scheduleDateKey(row.date)}`, row);
+      }
+
+      const accuraciesByPark = new Map<string, ForecastAccuracyRow[]>();
+      for (const row of accuracyRows) {
+        const list = accuraciesByPark.get(row.park) ?? [];
+        list.push(row);
+        accuraciesByPark.set(row.park, list);
+      }
+
+      const capturedByDate = new Map<
+        string,
+        { date: Date | string; forecast_index: number; lead_days: number; forecasted_at: Date }
+      >();
+      for (const row of capturedRows) {
+        const key = scheduleDateKey(row.date);
+        if (!capturedByDate.has(key)) {
+          capturedByDate.set(key, row);
+        }
+      }
+
+      // Prefetch ride signals once only when requested (single-day / explicit opt-in).
+      let exps: Array<{ id: string; name: string; category: string }> = [];
+      let signalsMap = new Map<string, { downtime_rate: number; ll_sellout_median_hour: number | null }>();
+      let patternByDow = new Map<number, Map<string, ShowTimePatternRow[]>>();
+      let dailyByDate = new Map<string, Map<string, { showtimes: unknown }>>();
+      if (includeRideSignals && typeof repo.getExperiencesByPark === 'function') {
+        exps = await repo.getExperiencesByPark(park);
+        const expIds = exps.map((e) => e.id);
+        if (expIds.length > 0) {
+          const uniqueDows = Array.from(new Set(dates.map((d) => getETDayOfWeek(d.toISOString().split('T')[0]!))));
+          const [signals, patternEntries, dailyEntries] = await Promise.all([
+            typeof repo.getExperienceSignals === 'function'
+              ? repo.getExperienceSignals(expIds)
+              : Promise.resolve([]),
+            typeof repo.getShowTimePatterns === 'function'
+              ? Promise.all(
+                  uniqueDows.map(async (dow) => [dow, await repo.getShowTimePatterns(expIds, dow)] as const),
+                )
+              : Promise.resolve([] as Array<readonly [number, ShowTimePatternRow[]]>),
+            typeof repo.getExperienceDailySignals === 'function'
+              ? Promise.all(
+                  dates.map(async (d) => {
+                    const ds = d.toISOString().split('T')[0]!;
+                    return [ds, await repo.getExperienceDailySignals(expIds, new Date(ds))] as const;
+                  }),
+                )
+              : Promise.resolve([]),
+          ]);
+          signalsMap = new Map(signals.map((sig) => [sig.experience_id, sig]));
+          for (const [dow, rows] of patternEntries) {
+            const pMap = new Map<string, ShowTimePatternRow[]>();
+            for (const p of rows) {
+              const list = pMap.get(p.experience_id) ?? [];
+              list.push(p);
+              pMap.set(p.experience_id, list);
+            }
+            patternByDow.set(dow, pMap);
+          }
+          for (const [ds, rows] of dailyEntries) {
+            dailyByDate.set(ds, new Map(rows.map((r) => [r.experience_id, r])));
+          }
+        }
+      }
+
+      const forecastForParkDate = (p: string, d: Date): number => {
+        const ds = d.toISOString().split('T')[0]!;
+        const raw = computeRawForecastFromPrefetched({
+          date: d,
+          clockNow,
+          clockDateStr,
+          exactIndex: crowdByParkDate.get(`${p}|${ds}`),
+          todayIndex: crowdByParkDate.get(`${p}|${clockDateStr}`),
+          parkScheduleRows: schedByPark.get(p) ?? [],
+          parkCrowdRows: crowdByPark.get(p) ?? [],
+        });
+        const bias = pickMeasuredBias(accuraciesByPark.get(p) ?? [], d, clockMs);
+        return bias === null ? raw : applyBiasCorrection(raw, bias);
+      };
+
+      return dates.map((date): CrowdCalendarDayDTO => {
+        const dateStr = date.toISOString().split('T')[0]!;
+        const s = schedByParkDate.get(`${park}|${dateStr}`) ?? null;
+        const rawForecast = forecastForParkDate(park, date);
+
+        const defaults = defaultParkHoursISO(park, dateStr);
+        const openTime = s?.open_time ? s.open_time.toISOString() : defaults.openTime;
+        const closeTime = s?.close_time ? s.close_time.toISOString() : defaults.closeTime;
+
+        let observedIndex: number | undefined;
+        let isLiveTracking: boolean | undefined;
+        let expectedAvgWaitMinutes: number | undefined;
+        let capturedForecast:
+          | { index: number; leadDays: number; capturedAt: string }
+          | undefined;
+        let forecastAccuracy:
+          | { meanAbsoluteErrorLevels: number; leadDays: number; sampleCount: number }
+          | undefined;
+
+        const isPastOrToday = dateStr <= clockDateStr;
+        const isToday = dateStr === clockDateStr;
+        if (isPastOrToday) {
+          const observedRow = crowdByParkDate.get(`${park}|${dateStr}`);
+          if (observedRow && observedRow.source === 'observed' && observedRow.crowd_index != null && observedRow.sample_count > 0) {
+            observedIndex = displayLevel(observedRow.crowd_index);
+            if (isToday) isLiveTracking = true;
+            if (observedRow.daily_avg_wait && observedRow.daily_avg_wait > 0) {
+              expectedAvgWaitMinutes = Math.round(observedRow.daily_avg_wait);
+            }
+          }
+
+          const captured = capturedByDate.get(dateStr);
+          if (captured && Number.isFinite(captured.forecast_index)) {
+            capturedForecast = {
+              index: displayLevel(captured.forecast_index),
+              leadDays: captured.lead_days,
+              capturedAt: new Date(captured.forecasted_at).toISOString(),
+            };
+            const match = (accuraciesByPark.get(park) ?? []).find(
+              (a) => a.lead_days === captured.lead_days && a.sample_count > 0,
+            );
+            if (match) {
+              forecastAccuracy = {
+                meanAbsoluteErrorLevels: Math.round(match.mae * 5 * 10) / 10,
+                leadDays: match.lead_days,
+                sampleCount: match.sample_count,
+              };
+            }
+          }
+        }
+
+        if (expectedAvgWaitMinutes == null) {
+          const baseMins = PARK_TYPICAL_STANDBY_MINUTES[park] ?? 30;
+          expectedAvgWaitMinutes = Math.round(baseMins * crowdMultiplier(rawForecast, 1.0));
+        }
+
+        const allParks: ParkCrowdSummary[] = WDW_THEME_PARKS.map((p) => {
+          if (p === park) {
+            return {
+              park: p,
+              forecastIndex: displayLevel(rawForecast),
+              expectedAvgWaitMinutes,
+            };
+          }
+          try {
+            const pForecast = forecastForParkDate(p, date);
+            const pBase = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
+            return {
+              park: p,
+              forecastIndex: displayLevel(pForecast),
+              expectedAvgWaitMinutes: Math.round(pBase * crowdMultiplier(pForecast, 1.0)),
+            };
+          } catch (_err) {
+            return {
+              park: p,
+              forecastIndex: 5,
+              expectedAvgWaitMinutes: PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30,
+            };
+          }
+        });
+
+        const weather = extractWeatherForDate(weatherResult, dateStr);
+        const festival = tagFestival(park, dateStr, s?.ticketed_event ?? false);
+
+        let rideSignals:
+          | Array<{
+              experienceId: string;
+              reliability: number;
+              llSelloutMedianHour?: number;
+              showtimes?: readonly string[];
+            }>
+          | undefined;
+
+        if (includeRideSignals && exps.length > 0) {
+          const dailyMap = dailyByDate.get(dateStr) ?? new Map<string, { showtimes: unknown }>();
+          const dow = getETDayOfWeek(dateStr);
+          const patternMap = patternByDow.get(dow) ?? new Map<string, ShowTimePatternRow[]>();
+
+          rideSignals = exps.map((e) => {
+            const sig = signalsMap.get(e.id);
+            const daily = dailyMap.get(e.id);
+            const reliability = 1 - (sig?.downtime_rate ?? 0);
+
+            const { instants: perDateInstants, skipped: perDateSkipped } = normalizeShowtimeEntries(daily?.showtimes);
+            if (perDateSkipped > 0 && logger?.warn) {
+              logger.warn(
+                { experienceId: e.id, date: dateStr, skipped: perDateSkipped },
+                `getCrowdCalendarRange skipped ${perDateSkipped} unparseable showtime entries for experience ${e.id}`,
+              );
+            }
+
+            let showtimes: readonly string[] | undefined;
+            if (perDateInstants.length > 0) {
+              showtimes = perDateInstants;
+            } else {
+              const expPatterns = patternMap.get(e.id);
+              if (expPatterns && expPatterns.length > 0) {
+                const sorted = [...expPatterns].sort((a, b) => a.start_minutes - b.start_minutes);
+                showtimes = sorted.map((p) => minutesFromMidnightETToISO(dateStr, p.start_minutes));
+              }
+            }
+
+            return {
+              experienceId: e.id,
+              reliability,
+              ...(sig?.ll_sellout_median_hour != null ? { llSelloutMedianHour: sig.ll_sellout_median_hour } : {}),
+              ...(showtimes && showtimes.length > 0 ? { showtimes } : {}),
+            };
+          });
+        }
+
+        return {
+          date: dateStr,
+          park: park as Park,
+          forecastIndex: displayLevel(rawForecast),
+          ...(observedIndex != null ? { observedIndex } : {}),
+          ...(isLiveTracking ? { isLiveTracking } : {}),
+          ...(expectedAvgWaitMinutes != null ? { expectedAvgWaitMinutes } : {}),
+          ...(weather ? { weather } : {}),
+          ...(allParks.length > 0 ? { allParks } : {}),
+          ...(capturedForecast ? { capturedForecast } : {}),
+          ...(forecastAccuracy ? { forecastAccuracy } : {}),
+          parkHours: {
+            openTime,
+            closeTime,
+          },
+          earlyEntry: s?.early_entry ?? false,
+          extendedEvening: s?.extended_evening ?? false,
+          ticketedEvent: s?.ticketed_event ?? false,
+          ...(s?.ll_multipass_price_cents != null ? { llMultipassPriceCents: s.ll_multipass_price_cents } : {}),
+          ...(festival ? { festival } : {}),
+          ...(rideSignals && rideSignals.length > 0 ? { rideSignals } : {}),
+        };
+      });
     },
 
     async getWaitInsights(experienceId: string, date: Date): Promise<WaitInsightsDTO | null> {

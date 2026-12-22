@@ -1,0 +1,26 @@
+fix(crowd-calendar): version-gate bias tallies across the crowd model change (r21)
+
+The served/shadow 3A wait correction (R20) and the calendar calibration
+(R7.4) are slow EMAs fitted to the pre-R21 inflated crowd model. Migration
+0083 stamps wait/crowd forecast logs and tallies with a model version
+(default 1 = old model); new code writes CROWD_FORECAST_MODEL_VERSION = 2.
+A stale tally is never applied (served 3A, shadow 3A, Step 4, R7.4).
+Reconcile still scores old rows but keeps them out of the raw wait tally
+and the crowd tally, and restarts a stale tally from its first
+current-version sample. 30-sample gate, +/-15 clamp and
+WAIT_BIAS_SERVED_PARKS unchanged. No env var, no operator action.
+
+Spec: crowd-calendar R21, Properties 28-30, migration 0083 section,
+Configuration & Constants, task 25 + waves 37-40. docs/features.md rows.
+
+Verification run on this tree before commit:
+- npx vitest run src/db/__tests__/migration0083.test.ts src/services/accountDeletion
+  -> 34 files / 552 tests passed, exit 0
+- npx vitest run src/services/intelligence -> 42 files / 343 tests passed,
+  exit 0 (waitArchive.livedb ran against local Postgres: 40 passed, 0 skipped)
+- npm run typecheck (root, api+mobile+shared) -> exit 0, 0 error TS
+- Mutation checks on crowdModelVersionTransition.test.ts: removing the
+  predictionService raw_model_version check fails it (served 85, raw 99);
+  removing the reconcile log-version check fails it (raw_sample_count 40,
+  expected 30). Both reverted.
+- Full npm run verify NOT run (final gate is a later step).

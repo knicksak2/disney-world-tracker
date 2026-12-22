@@ -453,6 +453,30 @@ export class IntelligenceRepo {
     return res.rows.map((r: any) => ({ date: new Date(r.date), crowd_index: r.crowd_index }));
   }
 
+  async getParkCrowdIndicesForParksAndMonths(
+    parks: string[],
+    months: number[],
+  ): Promise<ParkCrowdIndexRow[]> {
+    if (parks.length === 0) return [];
+    const uniqueMonths = Array.from(
+      new Set(months.filter((m) => Number.isInteger(m) && m >= 1 && m <= 12)),
+    ).sort((a, b) => a - b);
+
+    const res =
+      uniqueMonths.length === 0 || uniqueMonths.length >= 12
+        ? await this.pool.query(
+            `SELECT * FROM park_crowd_index WHERE park = ANY($1::text[])`,
+            [parks],
+          )
+        : await this.pool.query(
+            `SELECT * FROM park_crowd_index
+             WHERE park = ANY($1::text[])
+               AND EXTRACT(MONTH FROM date) IN (${uniqueMonths.join(', ')})`,
+            [parks],
+          );
+    return res.rows;
+  }
+
 
   async upsertParkCrowdIndices(indices: ParkCrowdIndexRow[]): Promise<void> {
     if (indices.length === 0) return;
@@ -593,6 +617,20 @@ export class IntelligenceRepo {
     const res = await this.pool.query(
       `SELECT * FROM park_schedule_signals WHERE park = $1 AND date >= $2 AND date <= $3`,
       [park, fromStr, toStr]
+    );
+    return res.rows;
+  }
+
+  async getParkScheduleSignalsForParks(
+    parks: string[],
+    fromDate: Date,
+    toDate: Date,
+  ): Promise<ScheduleSignalRow[]> {
+    if (parks.length === 0) return [];
+    const res = await this.pool.query(
+      `SELECT * FROM park_schedule_signals
+       WHERE park = ANY($1::text[]) AND date >= $2 AND date <= $3`,
+      [parks, toDateKey(fromDate), toDateKey(toDate)],
     );
     return res.rows;
   }
@@ -897,6 +935,30 @@ export class IntelligenceRepo {
     return res.rows.length > 0 ? res.rows[0] : null;
   }
 
+  async getCapturedForecastsForRange(
+    park: string,
+    fromDate: Date,
+    toDate: Date,
+  ): Promise<Array<{ date: Date | string; forecast_index: number; lead_days: number; forecasted_at: Date }>> {
+    const res = await this.pool.query(
+      `SELECT date, forecast_index, lead_days, forecasted_at
+       FROM crowd_forecast_log
+       WHERE park = $1 AND date >= $2 AND date <= $3
+       ORDER BY date ASC, lead_days DESC`,
+      [park, toDateKey(fromDate), toDateKey(toDate)],
+    );
+    // Avoid `DISTINCT ON` for pg-mem compatibility: keep the earliest-issued
+    // (largest `lead_days`) capture per calendar date.
+    const byDate = new Map<string, { date: Date | string; forecast_index: number; lead_days: number; forecasted_at: Date }>();
+    for (const row of res.rows) {
+      const key = toDateKey(row.date);
+      if (!byDate.has(key)) {
+        byDate.set(key, row);
+      }
+    }
+    return Array.from(byDate.values());
+  }
+
   /** R7.6: bounded retention for the crowd forecast log; scored rows only. */
   async pruneCrowdForecastLog(before: Date): Promise<void> {
     await this.pool.query(
@@ -1160,6 +1222,15 @@ export class IntelligenceRepo {
     const res = await this.pool.query(
       `SELECT * FROM crowd_forecast_accuracy WHERE park = $1`,
       [park]
+    );
+    return res.rows;
+  }
+
+  async getForecastAccuraciesForParks(parks: string[]): Promise<ForecastAccuracyRow[]> {
+    if (parks.length === 0) return [];
+    const res = await this.pool.query(
+      `SELECT * FROM crowd_forecast_accuracy WHERE park = ANY($1::text[])`,
+      [parks],
     );
     return res.rows;
   }

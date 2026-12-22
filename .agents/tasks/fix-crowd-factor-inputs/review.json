@@ -1,0 +1,35 @@
+{
+    "verdict":  "APPROVED",
+    "summary":  "The branch (d6c3190 + 60f0043 on 476b841) replaces the hard-coded $25 / 12 h crowd-factor inputs with per-park trailing 28-day medians and a neutral fallback below 14 days. Nothing on the main forecast path falls back to a constant; the only remaining 12/12 is the neutral R4.3 same-day baseline. It also damps the seasonal prior on priced dates (R2.5) and sets the September prior to 1.0. Migration 0083 (additive, ADD COLUMN IF NOT EXISTS, DEFAULT 1, no data update, pg-mem tested) stamps model_version on forecast logs and tallies. All four bias consumers (served 3A, shadow 3A, Step 4, measuredBiasFor) check the version. Reconcile keeps version-1 rows out of the raw wait tally and the crowd tally, and restarts stale tallies from zero. The transition test fails under both recorded mutations. The backtest passes all pre-registered gates G1-G3 at all four parks (MK Sep-Dec raw/obs 1.387 -\u003e 1.007, wait MAE 13.21 -\u003e 8.92). npm run verify exited 0 (api 724 files / 5887 tests, mobile 402 suites / 3404 tests, shared 68 / 976). The spec amendment is additive (R21, Properties 28-30, task 25), and docs/features.md is updated; no env var was added. The remaining findings are minor: deploy and report notes plus a documented calendar trade-off.",
+    "findings":  [
+                     {
+                         "severity":  "minor",
+                         "file":  "apps/api/src/services/intelligence/derivedStatsService.ts",
+                         "line":  541,
+                         "issue":  "The served and challenger wait tallies and the wait_forecast_log error/challenger_error columns are not version-filtered. After deploy, the date windows the promotion runbooks query will mix old-model 3A challengers, new-model Step-4 challengers (Step 4 fires while raw tallies are below 30 current samples) and new-model 3A challengers.",
+                         "fix":  "In report.md Deploy and the next shadow/promotion runbook, require AND l.model_version = 2 on wait_forecast_log queries, and note that EPCOT/AK challenger_error holds Step-4 values until each ride and lead has 30 current raw samples."
+                     },
+                     {
+                         "severity":  "minor",
+                         "file":  "apps/api/src/services/intelligence/predictionService.ts",
+                         "line":  207,
+                         "issue":  "After the crowd tally restarts, the first current-version sample sets bias to one day of error (EMA weight 1 at n=0, clamp +/-0.5), and measuredBiasFor applies the nearest scored lead to every lead. The published calendar can therefore swing on a single day of error. This is documented as out-of-scope (c).",
+                         "fix":  "Tell the user in the final report that the calendar may move noticeably in the first days after deploy, and consider a small minimum sample count before R7.4 applies as a follow-up."
+                     },
+                     {
+                         "severity":  "minor",
+                         "file":  ".agents/tasks/fix-crowd-factor-inputs/report.md",
+                         "line":  null,
+                         "issue":  "The backtest is in-sample for decisions 6-7. The MK September gate G2 (8.07 -\u003e 7.95) passes only because of the September prior change chosen on that same September, and MK September wait bias grows from +0.70 to -2.53 min, against the user condition that September must not get worse.",
+                         "fix":  "State plainly in the final report that G2 at MK is not independent evidence and that the MK September bias magnitude rose, and recheck MK on post-deploy data."
+                     },
+                     {
+                         "severity":  "minor",
+                         "file":  ".agents/tasks/fix-crowd-factor-inputs/report.md",
+                         "line":  null,
+                         "issue":  "The Deploy section omits the code-rollback case. Pre-R21 code updates crowd_forecast_accuracy and wait_forecast_accuracy without touching the version columns, so after a code rollback it feeds old-model errors into tallies still stamped 2, and a re-deploy would apply them.",
+                         "fix":  "Add to Deploy: prefer the WAIT_BIAS_SERVED_PARKS= lever; if the code itself is rolled back, re-deploy with CROWD_FORECAST_MODEL_VERSION bumped to 3."
+                     }
+                 ],
+    "reviewDoc":  "c:\\Users\\knick\\dev\\disney-app\\.agents\\tasks\\fix-crowd-factor-inputs\\2026-12-20-230121-review.md"
+}

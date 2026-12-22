@@ -205,4 +205,80 @@ describe('Intelligence Routes', () => {
       },
     });
   });
+
+  it('GET /weather/current - degrades to 200 { current: null } when weatherClient throws', async () => {
+    fakeWeatherClient.getWDWWeather = vi.fn().mockRejectedValue(new Error('Open-Meteo timeout'));
+
+    const app = buildTestApp();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/weather/current',
+      headers: { authorization: 'Bearer token' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ current: null });
+  });
+
+  it('GET /crowd-calendar - uses getCrowdCalendarRange and defaults includeRideSignals by range width', async () => {
+    const getCrowdCalendarRange = vi.fn().mockResolvedValue([{ date: '2026-12-22' }]);
+    const app = Fastify();
+    app.decorate('config', { intelligence: { samplingCronSecret: 'secret123' } } as any);
+    registerErrorHandler(app);
+    void app.register(intelligenceRoutes({
+      samplingService: fakeSamplingService,
+      predictionService: { ...fakePredictionService, getCrowdCalendarRange },
+      weatherClient: fakeWeatherClient,
+      requireSession: async () => {},
+    }));
+
+    // Multi-day default: includeRideSignals = false
+    const multi = await app.inject({
+      method: 'GET',
+      url: '/crowd-calendar?park=EPCOT&from=2026-12-01&to=2026-12-10',
+    });
+    expect(multi.statusCode).toBe(200);
+    expect(getCrowdCalendarRange).toHaveBeenLastCalledWith(
+      'EPCOT',
+      new Date('2026-12-01T00:00:00Z'),
+      new Date('2026-12-10T00:00:00Z'),
+      { includeRideSignals: false },
+    );
+
+    // Single-day default: includeRideSignals = true
+    const single = await app.inject({
+      method: 'GET',
+      url: '/crowd-calendar?park=EPCOT&from=2026-12-22&to=2026-12-22',
+    });
+    expect(single.statusCode).toBe(200);
+    expect(getCrowdCalendarRange).toHaveBeenLastCalledWith(
+      'EPCOT',
+      new Date('2026-12-22T00:00:00Z'),
+      new Date('2026-12-22T00:00:00Z'),
+      { includeRideSignals: true },
+    );
+
+    // Explicit overrides honored
+    await app.inject({
+      method: 'GET',
+      url: '/crowd-calendar?park=EPCOT&from=2026-12-01&to=2026-12-10&includeRideSignals=true',
+    });
+    expect(getCrowdCalendarRange).toHaveBeenLastCalledWith(
+      'EPCOT',
+      new Date('2026-12-01T00:00:00Z'),
+      new Date('2026-12-10T00:00:00Z'),
+      { includeRideSignals: true },
+    );
+
+    await app.inject({
+      method: 'GET',
+      url: '/crowd-calendar?park=EPCOT&from=2026-12-22&to=2026-12-22&includeRideSignals=false',
+    });
+    expect(getCrowdCalendarRange).toHaveBeenLastCalledWith(
+      'EPCOT',
+      new Date('2026-12-22T00:00:00Z'),
+      new Date('2026-12-22T00:00:00Z'),
+      { includeRideSignals: false },
+    );
+  });
 });

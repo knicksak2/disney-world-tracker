@@ -1,0 +1,130 @@
+(node:51492) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+park|bucket|lead|variant|n|raw/obs|crowdMAE
+Animal Kingdom|2026-09|L3|old|30|0.66|0.323
+Animal Kingdom|2026-09|L3|w28_a50_sep1|30|0.99|0.160
+Animal Kingdom|2026-09|L3|w28_sep1|30|1.01|0.156
+Animal Kingdom|2026-10|L3|old|31|0.86|0.175
+Animal Kingdom|2026-10|L3|w28_a50_sep1|31|1.18|0.201
+Animal Kingdom|2026-10|L3|w28_sep1|31|1.18|0.201
+Animal Kingdom|2026-11|L3|old|26|1.12|0.218
+Animal Kingdom|2026-11|L3|w28_a50_sep1|26|1.19|0.242
+Animal Kingdom|2026-11|L3|w28_sep1|26|1.27|0.292
+Animal Kingdom|2026-12|L3|old|16|0.95|0.181
+Animal Kingdom|2026-12|L3|w28_a50_sep1|16|0.98|0.178
+Animal Kingdom|2026-12|L3|w28_sep1|16|0.98|0.178
+Animal Kingdom|ALL|L1|old|103|0.88|0.230
+Animal Kingdom|ALL|L1|w28_a50_sep1|103|1.09|0.196
+Animal Kingdom|ALL|L1|w28_sep1|103|1.12|0.207
+Animal Kingdom|ALL|L3|old|103|0.88|0.230
+Animal Kingdom|ALL|L3|w28_a50_sep1|103|1.09|0.196
+Animal Kingdom|ALL|L3|w28_sep1|103|1.12|0.207
+Animal Kingdom|ALL|L7|old|103|0.88|0.236
+Animal Kingdom|ALL|L7|w28_a50_sep1|103|1.10|0.200
+Animal Kingdom|ALL|L7|w28_sep1|103|1.13|0.214
+Animal Kingdom|F5|L1|old|28|1.08|0.260
+Animal Kingdom|F5|L1|w28_a50_sep1|28|1.07|0.240
+Animal Kingdom|F5|L1|w28_sep1|28|1.14|0.285
+Animal Kingdom|F5|L3|old|28|1.08|0.260
+Animal Kingdom|F5|L3|w28_a50_sep1|28|1.07|0.240
+Animal Kingdom|F5|L3|w28_sep1|28|1.14|0.285
+Animal Kingdom|F5|L7|old|28|1.08|0.256
+Animal Kingdom|F5|L7|w28_a50_sep1|28|1.07|0.234
+Animal Kingdom|F5|L7|w28_sep1|28|1.14|0.286
+EPCOT|2026-09|L3|old|30|0.76|0.261
+EPCOT|2026-09|L3|w28_a50_sep1|30|0.98|0.110
+EPCOT|2026-09|L3|w28_sep1|30|1.00|0.108
+EPCOT|2026-10|L3|old|31|1.09|0.150
+EPCOT|2026-10|L3|w28_a50_sep1|31|1.12|0.156
+EPCOT|2026-10|L3|w28_sep1|31|1.12|0.156
+EPCOT|2026-11|L3|old|30|1.31|0.325
+EPCOT|2026-11|L3|w28_a50_sep1|30|1.09|0.148
+EPCOT|2026-11|L3|w28_sep1|30|1.16|0.213
+EPCOT|2026-12|L3|old|18|1.17|0.197
+EPCOT|2026-12|L3|w28_a50_sep1|18|0.94|0.142
+EPCOT|2026-12|L3|w28_sep1|18|0.94|0.142
+EPCOT|ALL|L1|old|109|1.07|0.236
+EPCOT|ALL|L1|w28_a50_sep1|109|1.05|0.139
+EPCOT|ALL|L1|w28_sep1|109|1.07|0.156
+EPCOT|ALL|L3|old|109|1.07|0.236
+EPCOT|ALL|L3|w28_a50_sep1|109|1.05|0.139
+EPCOT|ALL|L3|w28_sep1|109|1.07|0.156
+EPCOT|ALL|L7|old|109|1.08|0.250
+EPCOT|ALL|L7|w28_a50_sep1|109|1.05|0.145
+EPCOT|ALL|L7|w28_sep1|109|1.07|0.164
+EPCOT|F5|L1|old|34|1.31|0.332
+EPCOT|F5|L1|w28_a50_sep1|34|1.05|0.165
+EPCOT|F5|L1|w28_sep1|34|1.11|0.222
+EPCOT|F5|L3|old|34|1.31|0.332
+EPCOT|F5|L3|w28_a50_sep1|34|1.05|0.165
+EPCOT|F5|L3|w28_sep1|34|1.11|0.222
+EPCOT|F5|L7|old|34|1.33|0.352
+EPCOT|F5|L7|w28_a50_sep1|34|1.06|0.175
+EPCOT|F5|L7|w28_sep1|34|1.12|0.237
+Hollywood Studios|2026-09|L3|old|30|0.93|0.134
+Hollywood Studios|2026-09|L3|w28_a50_sep1|30|1.01|0.116
+Hollywood Studios|2026-09|L3|w28_sep1|30|1.04|0.120
+Hollywood Studios|2026-10|L3|old|31|1.22|0.216
+Hollywood Studios|2026-10|L3|w28_a50_sep1|31|1.12|0.148
+Hollywood Studios|2026-10|L3|w28_sep1|31|1.12|0.148
+Hollywood Studios|2026-11|L3|old|30|1.35|0.390
+Hollywood Studios|2026-11|L3|w28_a50_sep1|30|1.08|0.256
+Hollywood Studios|2026-11|L3|w28_sep1|30|1.15|0.299
+Hollywood Studios|2026-12|L3|old|18|1.38|0.332
+Hollywood Studios|2026-12|L3|w28_a50_sep1|18|1.09|0.177
+Hollywood Studios|2026-12|L3|w28_sep1|18|1.09|0.177
+Hollywood Studios|ALL|L1|old|109|1.20|0.261
+Hollywood Studios|ALL|L1|w28_a50_sep1|109|1.08|0.174
+Hollywood Studios|ALL|L1|w28_sep1|109|1.10|0.187
+Hollywood Studios|ALL|L3|old|109|1.20|0.261
+Hollywood Studios|ALL|L3|w28_a50_sep1|109|1.08|0.174
+Hollywood Studios|ALL|L3|w28_sep1|109|1.10|0.187
+Hollywood Studios|ALL|L7|old|109|1.22|0.275
+Hollywood Studios|ALL|L7|w28_a50_sep1|109|1.09|0.178
+Hollywood Studios|ALL|L7|w28_sep1|109|1.12|0.193
+Hollywood Studios|F5|L1|old|34|1.47|0.431
+Hollywood Studios|F5|L1|w28_a50_sep1|34|1.15|0.220
+Hollywood Studios|F5|L1|w28_sep1|34|1.22|0.258
+Hollywood Studios|F5|L3|old|34|1.47|0.431
+Hollywood Studios|F5|L3|w28_a50_sep1|34|1.15|0.220
+Hollywood Studios|F5|L3|w28_sep1|34|1.22|0.258
+Hollywood Studios|F5|L7|old|34|1.50|0.460
+Hollywood Studios|F5|L7|w28_a50_sep1|34|1.16|0.226
+Hollywood Studios|F5|L7|w28_sep1|34|1.24|0.271
+Magic Kingdom|2026-09|L3|old|30|1.06|0.152
+Magic Kingdom|2026-09|L3|w28_a50_sep1|30|0.95|0.123
+Magic Kingdom|2026-09|L3|w28_sep1|30|0.97|0.123
+Magic Kingdom|2026-10|L3|old|31|1.45|0.427
+Magic Kingdom|2026-10|L3|w28_a50_sep1|31|1.09|0.210
+Magic Kingdom|2026-10|L3|w28_sep1|31|1.09|0.210
+Magic Kingdom|2026-11|L3|old|30|1.57|0.574
+Magic Kingdom|2026-11|L3|w28_a50_sep1|30|1.02|0.195
+Magic Kingdom|2026-11|L3|w28_sep1|30|1.08|0.224
+Magic Kingdom|2026-12|L3|old|18|1.49|0.462
+Magic Kingdom|2026-12|L3|w28_a50_sep1|18|0.94|0.176
+Magic Kingdom|2026-12|L3|w28_sep1|18|0.94|0.176
+Magic Kingdom|ALL|L1|old|109|1.39|0.397
+Magic Kingdom|ALL|L1|w28_a50_sep1|109|1.01|0.176
+Magic Kingdom|ALL|L1|w28_sep1|109|1.03|0.184
+Magic Kingdom|ALL|L3|old|109|1.39|0.397
+Magic Kingdom|ALL|L3|w28_a50_sep1|109|1.01|0.176
+Magic Kingdom|ALL|L3|w28_sep1|109|1.03|0.184
+Magic Kingdom|ALL|L7|old|109|1.42|0.424
+Magic Kingdom|ALL|L7|w28_a50_sep1|109|1.01|0.180
+Magic Kingdom|ALL|L7|w28_sep1|109|1.04|0.188
+Magic Kingdom|F5|L1|old|34|1.59|0.580
+Magic Kingdom|F5|L1|w28_a50_sep1|34|0.99|0.195
+Magic Kingdom|F5|L1|w28_sep1|34|1.04|0.220
+Magic Kingdom|F5|L3|old|34|1.59|0.580
+Magic Kingdom|F5|L3|w28_a50_sep1|34|0.99|0.195
+Magic Kingdom|F5|L3|w28_sep1|34|1.04|0.220
+Magic Kingdom|F5|L7|old|34|1.63|0.623
+Magic Kingdom|F5|L7|w28_a50_sep1|34|0.99|0.199
+Magic Kingdom|F5|L7|w28_sep1|34|1.05|0.227

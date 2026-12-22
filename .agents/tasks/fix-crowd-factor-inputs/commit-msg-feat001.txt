@@ -1,0 +1,26 @@
+﻿fix(crowd-calendar): derive crowd-factor inputs per park (r21)
+
+computeRawForecast divided the Multi Pass price by a hard-coded $25 and
+open hours by 12 h, so MK sat at the 1.4 LL cap and the 1.2 hours cap
+and served waits ran ~40% high. The typical price and hours are now the
+park's own trailing 28-day medians ([D-28, D-1], >= 14 qualifying days,
+else the term is neutral; caps unchanged), read in one range query.
+Implements R2.5: a priced target day applies the seasonal prior as
+prior^0.5 (also in the R4.3 same-day baseline). The September off-peak
+prior goes 0.8 -> 1.0; January after the break stays 0.8.
+
+Changed existing test: predictionBlending.test.ts first case now asserts
+exact waits 73 (rain) / 63 (no weather sensitivity) instead of `> 90`,
+which encoded the $25 / 12 h derivation.
+
+Verification run on this commit:
+- npm run build:shared: exit 0
+- npx vitest run src/services/intelligence (apps/api): 40 files, 322 tests passed
+- npm run typecheck (root, api/mobile/shared): exit 0, 0 `error TS`
+- Neon backtest Sep 1-Dec 18 2026 (read-only, artifact dir backtest.mts):
+  G1 raw/obs Sep-Dec MK 1.387->1.007, EPCOT 1.070->1.046,
+  HS 1.204->1.078, AK 0.881->1.093 (all in [0.90, 1.12]); Nov15-Dec18
+  |raw/obs-1| all within bound. G2 Sep wait MAE MK 8.07->7.95, EPCOT
+  14.81->10.76, HS 10.42->9.94, AK 13.80->9.82. G3 Sep-Dec wait MAE MK
+  13.21->8.92, EPCOT 15.81->12.35, HS 13.22->10.75, AK 11.79->11.42.
+  All gates pass. Full npm run verify not run yet (final step of the change).

@@ -300,3 +300,49 @@ describe('createThemeParksClient — preconditions', () => {
     ).toThrow(/fetch implementation/);
   });
 });
+
+describe('createThemeParksClient — request timeout', () => {
+  it('aborts a hung fetch after requestTimeoutMs with UpstreamError(aborted)', async () => {
+    const fetchMock = vi.fn<FetchLike>((_url, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    });
+
+    const client = createThemeParksClient({
+      fetch: fetchMock,
+      requestTimeoutMs: 25,
+    });
+
+    await expect(client.getDestinations()).rejects.toMatchObject({
+      name: 'UpstreamError',
+      kind: 'aborted',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts a hung response.json() body read after requestTimeoutMs', async () => {
+    const fetchMock = vi.fn<FetchLike>(async (_url, init) => ({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        }),
+    }) as unknown as Response);
+
+    const client = createThemeParksClient({
+      fetch: fetchMock,
+      requestTimeoutMs: 25,
+    });
+
+    await expect(client.getEntityChildren('wdw')).rejects.toMatchObject({
+      name: 'UpstreamError',
+      kind: 'aborted',
+    });
+  });
+});

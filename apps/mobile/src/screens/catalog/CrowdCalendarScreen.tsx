@@ -1,12 +1,19 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Calendar } from 'react-native-calendars';
 import { useNavigation } from '@react-navigation/native';
 
 import { type Park, type CrowdCalendarDayDTO } from '@dwt/shared';
 import { apiRequest } from '../../api/client';
-import { ScreenContainer, GradientHeader, Card, SectionLabel, Badge } from '../../theme/components';
+import {
+  ScreenContainer,
+  GradientHeader,
+  Card,
+  SectionLabel,
+  Badge,
+  SecondaryButton,
+} from '../../theme/components';
 import { makeStyles } from '../../theme/makeStyles';
 import { useAppTheme, usePalette } from '../../theme/useAppTheme';
 import { CROWD_LEVEL, EVENT_BADGE } from './CrowdCalendarScreen.palette';
@@ -55,7 +62,7 @@ export default function CrowdCalendarScreen(): JSX.Element {
     };
   }, [visibleMonth]);
 
-  const { data } = useQuery<CrowdCalendarResponse>({
+  const { data, isLoading, isError, isRefetching, refetch } = useQuery<CrowdCalendarResponse>({
     queryKey: ['crowd-calendar', selectedPark, queryFrom, queryTo],
     queryFn: () => {
       let url = `/crowd-calendar?from=${queryFrom}&to=${queryTo}`;
@@ -203,6 +210,35 @@ export default function CrowdCalendarScreen(): JSX.Element {
             </Text>
           )}
         </Card>
+
+        {(isLoading || isRefetching) && !data && (
+          <Card testID="crowd-calendar-loading" style={styles.statusCard}>
+            <View
+              style={styles.statusRow}
+              accessibilityLabel="Loading crowd forecast"
+              accessibilityRole="progressbar"
+            >
+              <ActivityIndicator color={t.color.primaryFg} />
+              <Text style={styles.statusText}>Loading crowd forecast…</Text>
+            </View>
+          </Card>
+        )}
+
+        {isError && !data && !isRefetching && (
+          <Card testID="crowd-calendar-error" style={styles.statusCard}>
+            <Text style={styles.errorTitle}>Couldn&apos;t load crowd forecast</Text>
+            <Text style={styles.statusText}>
+              Please check your connection and try again.
+            </Text>
+            <SecondaryButton
+              label="Try again"
+              onPress={() => {
+                void refetch();
+              }}
+              style={styles.retryBtn}
+            />
+          </Card>
+        )}
 
         {activeDate && selectedDayInfo && (
           <>
@@ -595,5 +631,31 @@ const useStyles = makeStyles((t) => ({
   barFill: {
     height: '100%',
     borderRadius: 3,
+  },
+  statusCard: {
+    marginTop: t.spacing.md,
+    alignItems: 'center',
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  statusText: {
+    fontSize: 13,
+    color: t.color.textSecondary,
+    textAlign: 'center',
+  },
+  errorTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: t.color.danger,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  retryBtn: {
+    marginTop: t.spacing.sm,
+    alignSelf: 'stretch',
   },
 }));

@@ -1,0 +1,7 @@
+{
+  "task_id": "task-fix-crowd-factor-inputs",
+  "task_description": "Fix the inflated crowd factor (served waits ~40% too high): replace the hard-coded $25 LL median and 12 h typical open hours in computeRawForecast with per-park trailing 28-day medians, implement R2.5 in-window prior damping and the September prior fix, prove it with a Neon backtest (Sep 1-Dec 18 2026), and gate both bias-calibration loops on a crowd model version so the old inflated bias is never applied to the fixed model. Plan: c:\\Users\\knick\\dev\\disney-app\\.agents\\tasks\\fix-crowd-factor-inputs\\plan.md",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null
+}

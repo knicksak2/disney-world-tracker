@@ -184,6 +184,8 @@ export const THEMEPARKS_DEFAULT_BASE_URL = 'https://api.themeparks.wiki/v1';
  */
 export type FetchLike = typeof globalThis.fetch;
 
+export const THEMEPARKS_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
 export interface ThemeParksClientOptions {
   /**
    * Base URL for the API. Trailing slashes are tolerated. Defaults to
@@ -195,6 +197,11 @@ export interface ThemeParksClientOptions {
    * inject a fake here; the rest of the codebase never does.
    */
   readonly fetch?: FetchLike;
+  /**
+   * Per-request timeout (ms) across both `fetch` and `response.json()`.
+   * Defaults to 15s so a stalled upstream socket cannot wedge callers.
+   */
+  readonly requestTimeoutMs?: number;
 }
 
 /**
@@ -218,6 +225,7 @@ export function createThemeParksClient(
 ): ThemeParksClient {
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? THEMEPARKS_DEFAULT_BASE_URL);
   const fetchImpl: FetchLike = options.fetch ?? globalThis.fetch;
+  const requestTimeoutMs = options.requestTimeoutMs ?? THEMEPARKS_DEFAULT_REQUEST_TIMEOUT_MS;
 
   if (typeof fetchImpl !== 'function') {
     // Defensive: if the host runtime lacks `fetch` and the caller did
@@ -232,7 +240,7 @@ export function createThemeParksClient(
   return {
     async getDestinations(): Promise<ThemeParksDestinationsResponse> {
       const url = `${baseUrl}/destinations`;
-      const body = await requestJson(fetchImpl, url);
+      const body = await requestJson(fetchImpl, url, requestTimeoutMs);
       return assertDestinationsResponse(body, url);
     },
 
@@ -242,7 +250,7 @@ export function createThemeParksClient(
       // upstream IDs in practice are GUIDs and slugs, both of which are
       // already URL-safe, but encoding is the defensive default.
       const url = `${baseUrl}/entity/${encodeURIComponent(id)}/children`;
-      const body = await requestJson(fetchImpl, url);
+      const body = await requestJson(fetchImpl, url, requestTimeoutMs);
       return assertEntityChildrenResponse(body, url);
     },
   };
@@ -264,46 +272,73 @@ function normalizeBaseUrl(raw: string): string {
  * Issue a GET request and parse the body as JSON. Translates every
  * failure mode into a typed `UpstreamError`.
  */
-async function requestJson(fetchImpl: FetchLike, url: string): Promise<unknown> {
-  let response: Response;
+async function requestJson(
+  fetchImpl: FetchLike,
+  url: string,
+  timeoutMs: number,
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timeoutErr = Object.assign(
+    new Error(`Request to ${url} timed out after ${timeoutMs}ms.`),
+    { name: 'AbortError' },
+  );
+  let didTimeout = false;
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    controller.abort(timeoutErr);
+  }, timeoutMs);
+  (timer as { unref?: () => void }).unref?.();
+
   try {
-    response = await fetchImpl(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-  } catch (cause) {
-    // `fetch` rejects on transport-level failures (DNS, TCP, TLS) and on
-    // explicit `AbortError`. Distinguish the two so logs and metrics can
-    // separate "deadline tripped" from "network broken".
-    if (isAbortError(cause)) {
-      throw new UpstreamError('aborted', `Request to ${url} was aborted.`, {
-        url,
-        cause,
+    let response: Response;
+    try {
+      response = await fetchImpl(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
       });
+    } catch (cause) {
+      // `fetch` rejects on transport-level failures (DNS, TCP, TLS) and on
+      // explicit `AbortError`. Distinguish the two so logs and metrics can
+      // separate "deadline tripped" from "network broken".
+      if (didTimeout || isAbortError(cause)) {
+        throw new UpstreamError('aborted', `Request to ${url} was aborted.`, {
+          url,
+          cause,
+        });
+      }
+      throw new UpstreamError(
+        'network',
+        `Network error contacting ${url}: ${describeError(cause)}`,
+        { url, cause },
+      );
     }
-    throw new UpstreamError(
-      'network',
-      `Network error contacting ${url}: ${describeError(cause)}`,
-      { url, cause },
-    );
-  }
 
-  if (!response.ok) {
-    throw new UpstreamError(
-      'http_status',
-      `Upstream ${url} returned HTTP ${response.status}.`,
-      { status: response.status, url },
-    );
-  }
+    if (!response.ok) {
+      throw new UpstreamError(
+        'http_status',
+        `Upstream ${url} returned HTTP ${response.status}.`,
+        { status: response.status, url },
+      );
+    }
 
-  try {
-    return (await response.json()) as unknown;
-  } catch (cause) {
-    throw new UpstreamError(
-      'invalid_response',
-      `Upstream ${url} returned a non-JSON body.`,
-      { url, cause },
-    );
+    try {
+      return (await response.json()) as unknown;
+    } catch (cause) {
+      if (didTimeout || isAbortError(cause)) {
+        throw new UpstreamError('aborted', `Request to ${url} was aborted.`, {
+          url,
+          cause,
+        });
+      }
+      throw new UpstreamError(
+        'invalid_response',
+        `Upstream ${url} returned a non-JSON body.`,
+        { url, cause },
+      );
+    }
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -434,16 +469,16 @@ function describeError(cause: unknown): string {
  *   - any object with `name === 'AbortError'`.
  */
 function isAbortError(cause: unknown): boolean {
-  if (cause instanceof Error && cause.name === 'AbortError') {
+  if (cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError')) {
     return true;
   }
   if (
     typeof cause === 'object' &&
     cause !== null &&
-    'name' in cause &&
-    (cause as { name?: unknown }).name === 'AbortError'
+    'name' in cause
   ) {
-    return true;
+    const name = (cause as { name?: unknown }).name;
+    return name === 'AbortError' || name === 'TimeoutError';
   }
   return false;
 }

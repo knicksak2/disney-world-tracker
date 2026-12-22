@@ -192,6 +192,8 @@ export interface ThemeParksScheduleResponse {
 // Client
 // ---------------------------------------------------------------------------
 
+export const THEMEPARKS_LIVE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
 export interface ThemeParksLiveClientOptions {
   /**
    * Base URL for the API. Trailing slashes are tolerated. Defaults to
@@ -203,6 +205,11 @@ export interface ThemeParksLiveClientOptions {
    * inject a fake here; the rest of the codebase never does.
    */
   readonly fetch?: FetchLike;
+  /**
+   * Per-request timeout (ms) across both `fetch` and `response.json()`.
+   * Defaults to 15s so a stalled upstream socket cannot wedge callers.
+   */
+  readonly requestTimeoutMs?: number;
 }
 
 /**
@@ -235,6 +242,8 @@ export function createThemeParksLiveClient(
 ): ThemeParksLiveClient {
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? THEMEPARKS_DEFAULT_BASE_URL);
   const fetchImpl: FetchLike = options.fetch ?? globalThis.fetch;
+  const requestTimeoutMs =
+    options.requestTimeoutMs ?? THEMEPARKS_LIVE_DEFAULT_REQUEST_TIMEOUT_MS;
 
   if (typeof fetchImpl !== 'function') {
     // Defensive: fail at construction time rather than at the first
@@ -253,7 +262,7 @@ export function createThemeParksLiveClient(
       // `externalId` is interpolated into the path; encode to keep the
       // request safe against ids that contain reserved URL characters.
       const url = `${baseUrl}/entity/${encodeURIComponent(externalId)}/live`;
-      const body = await requestJson(fetchImpl, url, signal);
+      const body = await requestJson(fetchImpl, url, signal, requestTimeoutMs);
       return assertLiveResponse(body, url);
     },
 
@@ -262,7 +271,7 @@ export function createThemeParksLiveClient(
       signal?: AbortSignal,
     ): Promise<ThemeParksScheduleResponse> {
       const url = `${baseUrl}/entity/${encodeURIComponent(externalId)}/schedule`;
-      const body = await requestJson(fetchImpl, url, signal);
+      const body = await requestJson(fetchImpl, url, signal, requestTimeoutMs);
       return assertScheduleResponse(body, url);
     },
   };
@@ -287,47 +296,81 @@ function normalizeBaseUrl(raw: string): string {
 async function requestJson(
   fetchImpl: FetchLike,
   url: string,
-  signal?: AbortSignal,
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
 ): Promise<unknown> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      // Only forward `signal` when supplied so we don't emit
-      // `signal: undefined` under `exactOptionalPropertyTypes`.
-      ...(signal !== undefined ? { signal } : {}),
-    });
-  } catch (cause) {
-    if (isAbortError(cause)) {
-      throw new UpstreamError('aborted', `Request to ${url} was aborted.`, {
-        url,
-        cause,
-      });
+  const controller = new AbortController();
+  const timeoutErr = Object.assign(
+    new Error(`Request to ${url} timed out after ${timeoutMs}ms.`),
+    { name: 'AbortError' },
+  );
+  let didTimeout = false;
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal !== undefined) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
     }
-    throw new UpstreamError(
-      'network',
-      `Network error contacting ${url}: ${describeError(cause)}`,
-      { url, cause },
-    );
   }
-
-  if (!response.ok) {
-    throw new UpstreamError(
-      'http_status',
-      `Upstream ${url} returned HTTP ${response.status}.`,
-      { status: response.status, url },
-    );
-  }
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    controller.abort(timeoutErr);
+  }, timeoutMs);
+  (timer as { unref?: () => void }).unref?.();
 
   try {
-    return (await response.json()) as unknown;
-  } catch (cause) {
-    throw new UpstreamError(
-      'invalid_response',
-      `Upstream ${url} returned a non-JSON body.`,
-      { url, cause },
-    );
+    let response: Response;
+    try {
+      response = await fetchImpl(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+    } catch (cause) {
+      if (didTimeout || isAbortError(cause)) {
+        throw new UpstreamError('aborted', `Request to ${url} was aborted.`, {
+          url,
+          cause,
+        });
+      }
+      throw new UpstreamError(
+        'network',
+        `Network error contacting ${url}: ${describeError(cause)}`,
+        { url, cause },
+      );
+    }
+
+    if (!response.ok) {
+      throw new UpstreamError(
+        'http_status',
+        `Upstream ${url} returned HTTP ${response.status}.`,
+        { status: response.status, url },
+      );
+    }
+
+    try {
+      return (await response.json()) as unknown;
+    } catch (cause) {
+      if (didTimeout || isAbortError(cause)) {
+        throw new UpstreamError('aborted', `Request to ${url} was aborted.`, {
+          url,
+          cause,
+        });
+      }
+      throw new UpstreamError(
+        'invalid_response',
+        `Upstream ${url} returned a non-JSON body.`,
+        { url, cause },
+      );
+    }
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal !== undefined) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
   }
 }
 
@@ -392,16 +435,16 @@ function describeError(cause: unknown): string {
  *   - any object with `name === 'AbortError'`.
  */
 function isAbortError(cause: unknown): boolean {
-  if (cause instanceof Error && cause.name === 'AbortError') {
+  if (cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError')) {
     return true;
   }
   if (
     typeof cause === 'object' &&
     cause !== null &&
-    'name' in cause &&
-    (cause as { name?: unknown }).name === 'AbortError'
+    'name' in cause
   ) {
-    return true;
+    const name = (cause as { name?: unknown }).name;
+    return name === 'AbortError' || name === 'TimeoutError';
   }
   return false;
 }

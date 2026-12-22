@@ -1,0 +1,51 @@
+(node:18120) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+| park | month | n | p10 | p25 | median | p75 | p90 | logged - observed (mean) | oldRaw - observed (mean) |
+|---|---|---|---|---|---|---|---|---|---|
+| Magic Kingdom | 09 | 30 | -0.031 | 0.023 | 0.095 | 0.147 | 0.202 | -0.045 | 0.057 |
+| Magic Kingdom | 10 | 31 | 0.006 | 0.034 | 0.086 | 0.168 | 0.212 | 0.323 | 0.417 |
+| Magic Kingdom | 11 | 30 | 0.120 | 0.156 | 0.190 | 0.249 | 0.285 | 0.364 | 0.571 |
+| Magic Kingdom | 12 | 18 | 0.197 | 0.211 | 0.231 | 0.320 | 0.348 | 0.194 | 0.462 |
+| EPCOT | 09 | 30 | -0.170 | -0.125 | -0.090 | -0.032 | -0.010 | -0.168 | -0.251 |
+| EPCOT | 10 | 31 | -0.148 | -0.122 | -0.063 | 0.000 | 0.021 | 0.158 | 0.094 |
+| EPCOT | 11 | 30 | -0.011 | 0.022 | 0.061 | 0.102 | 0.119 | 0.253 | 0.315 |
+| EPCOT | 12 | 18 | 0.098 | 0.113 | 0.138 | 0.157 | 0.191 | 0.029 | 0.170 |
+| Hollywood Studios | 09 | 30 | -0.065 | -0.030 | 0.020 | 0.043 | 0.059 | -0.073 | -0.063 |
+| Hollywood Studios | 10 | 31 | -0.075 | -0.014 | 0.019 | 0.062 | 0.094 | 0.186 | 0.203 |
+| Hollywood Studios | 11 | 30 | 0.026 | 0.058 | 0.087 | 0.130 | 0.143 | 0.253 | 0.347 |
+| Hollywood Studios | 12 | 18 | 0.102 | 0.164 | 0.178 | 0.206 | 0.221 | 0.137 | 0.316 |
+| Animal Kingdom | 09 | 30 | -0.214 | -0.179 | -0.112 | -0.071 | -0.023 | -0.202 | -0.322 |
+| Animal Kingdom | 10 | 31 | -0.197 | -0.188 | -0.144 | -0.112 | -0.070 | 0.010 | -0.131 |
+| Animal Kingdom | 11 | 30 | -0.095 | -0.066 | -0.030 | 0.001 | 0.013 | 0.150 | 0.114 |
+| Animal Kingdom | 12 | 18 | -0.021 | -0.002 | 0.016 | 0.053 | 0.070 | -0.070 | -0.050 |
+
+crowd_forecast_accuracy today:
+| park | lead | mae | bias | n |
+|---|---|---|---|---|
+| Animal Kingdom | 1 | 0.199 | 0.014 | 124 |
+| Animal Kingdom | 3 | 0.192 | 0.012 | 122 |
+| Animal Kingdom | 7 | 0.191 | 0.020 | 118 |
+| Animal Kingdom | 14 | 0.189 | 0.028 | 111 |
+| Animal Kingdom | 30 | 0.287 | 0.032 | 95 |
+| EPCOT | 1 | 0.200 | 0.118 | 130 |
+| EPCOT | 3 | 0.204 | 0.117 | 128 |
+| EPCOT | 7 | 0.219 | 0.127 | 124 |
+| EPCOT | 14 | 0.228 | 0.143 | 117 |
+| EPCOT | 30 | 0.255 | 0.056 | 101 |
+| Hollywood Studios | 1 | 0.241 | 0.160 | 130 |
+| Hollywood Studios | 3 | 0.251 | 0.171 | 128 |
+| Hollywood Studios | 7 | 0.268 | 0.185 | 124 |
+| Hollywood Studios | 14 | 0.290 | 0.204 | 117 |
+| Hollywood Studios | 30 | 0.218 | 0.102 | 101 |
+| Magic Kingdom | 1 | 0.307 | 0.250 | 130 |
+| Magic Kingdom | 3 | 0.314 | 0.259 | 128 |
+| Magic Kingdom | 7 | 0.324 | 0.278 | 124 |
+| Magic Kingdom | 14 | 0.355 | 0.291 | 117 |
+| Magic Kingdom | 30 | 0.309 | 0.100 | 101 |

@@ -88,4 +88,139 @@ describe('weatherClient', () => {
     const second = await client.getWDWWeather();
     expect(second.current?.temp_f).toBe(85.4); // stale value still served, no throw
   });
+
+  it('aborts a hung fetch after requestTimeoutMs, clears inFlight, and allows later recovery', async () => {
+    let call = 0;
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      call += 1;
+      if (call === 1) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        });
+      }
+      return Promise.resolve(okResponse(SAMPLE));
+    });
+    let t = 1_000;
+    const client = createWeatherClient(fetchMock as any, 'https://x', {
+      now: () => t,
+      ttlMs: 10_000,
+      requestTimeoutMs: 25,
+      failureCooldownMs: 5_000,
+      sleep: async () => {},
+    });
+
+    await expect(client.getWDWWeather()).rejects.toMatchObject({
+      name: 'UpstreamError',
+      kind: 'aborted',
+    });
+
+    // Inside cooldown: fails fast without re-hitting fetch.
+    await expect(client.getWDWWeather()).rejects.toMatchObject({
+      name: 'UpstreamError',
+      kind: 'aborted',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // After cooldown: inFlight was cleared, so recovery succeeds.
+    t = 10_000;
+    const recovered = await client.getWDWWeather();
+    expect(recovered.current?.temp_f).toBe(85.4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts a hung res.json() body read after requestTimeoutMs', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: () =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        }),
+    }));
+    const client = createWeatherClient(fetchMock as any, 'https://x', {
+      now: () => 1_000,
+      requestTimeoutMs: 25,
+      failureCooldownMs: 0,
+      sleep: async () => {},
+    });
+
+    await expect(client.getWDWWeather()).rejects.toMatchObject({
+      name: 'UpstreamError',
+      kind: 'aborted',
+    });
+  });
+
+  it('fails fast without sleeping when 429 carries a Retry-After beyond maxRetryAfterMs', async () => {
+    let mode: 'ok' | '429' = 'ok';
+    const fetchMock = vi.fn(async () =>
+      mode === 'ok'
+        ? okResponse(SAMPLE)
+        : ({ ok: false, status: 429, headers: { get: (k: string) => (k.toLowerCase() === 'retry-after' ? '86400' : null) } } as any),
+    );
+    const sleep = vi.fn(async () => {});
+    let t = 0;
+    const client = createWeatherClient(fetchMock as any, 'https://x', {
+      now: () => t,
+      ttlMs: 100,
+      maxRetries: 2,
+      maxRetryAfterMs: 5_000,
+      failureCooldownMs: 60_000,
+      sleep,
+    });
+
+    const first = await client.getWDWWeather();
+    expect(first.current?.temp_f).toBe(85.4);
+
+    t = 1_000;
+    mode = '429';
+    const degraded = await client.getWDWWeather();
+    expect(degraded.current?.temp_f).toBe(85.4);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('caps 429 Retry-After within maxRetryAfterMs and enforces failureCooldownMs', async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: (k: string) => (k.toLowerCase() === 'retry-after' ? '2' : null) },
+      } as any;
+    });
+    const sleep = vi.fn(async () => {});
+    let t = 1_000;
+    const client = createWeatherClient(fetchMock as any, 'https://x', {
+      now: () => t,
+      maxRetries: 2,
+      maxRetryAfterMs: 5_000,
+      failureCooldownMs: 10_000,
+      sleep,
+    });
+
+    await expect(client.getWDWWeather()).rejects.toMatchObject({
+      name: 'UpstreamError',
+      kind: 'http_status',
+      status: 429,
+    });
+    expect(sleep).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenNthCalledWith(1, 2_000);
+    expect(calls).toBe(3);
+
+    // Inside cooldown: does not re-hit fetch.
+    t = 5_000;
+    await expect(client.getWDWWeather()).rejects.toMatchObject({ status: 429 });
+    expect(calls).toBe(3);
+
+    // Past cooldown: retries upstream again.
+    t = 12_000;
+    await expect(client.getWDWWeather()).rejects.toMatchObject({ status: 429 });
+    expect(calls).toBe(6);
+  });
 });

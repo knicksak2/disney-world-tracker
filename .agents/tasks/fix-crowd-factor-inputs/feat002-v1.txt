@@ -1,0 +1,50 @@
+
+ RUN  v4.1.10 C:/Users/knick/dev/disney-app/.worktrees/fix-crowd-factor-inputs/apps/api
+
+{"level":30,"time":"2026-12-21T03:44:01.482Z","reqId":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.541Z","reqId":"9826c3d1-f794-4162-8be9-1041f93521c2","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.567Z","reqId":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.490Z","reqId":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","request_id":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","err":{"type":"Object","message":"Missing or invalid cron secret","stack":"","code":"unauthorized"},"requestId":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.498Z","reqId":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","request_id":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","event_type":"request_latency","request_id":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","method":"POST","route":"/internal/account-deletion/purge/run","status_code":401,"duration_ms":10.861800000071526,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.499Z","reqId":"f8cea3a9-e3cb-4a5b-86bf-87ab74f9d761","res":{},"responseTime":10.861800000071526,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.502Z","reqId":"f0114146-9027-4063-9396-1f88aca8c9f1","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.505Z","reqId":"f0114146-9027-4063-9396-1f88aca8c9f1","request_id":"f0114146-9027-4063-9396-1f88aca8c9f1","err":{"type":"Object","message":"Missing or invalid cron secret","stack":"","code":"unauthorized"},"requestId":"f0114146-9027-4063-9396-1f88aca8c9f1","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.507Z","reqId":"f0114146-9027-4063-9396-1f88aca8c9f1","request_id":"f0114146-9027-4063-9396-1f88aca8c9f1","event_type":"request_latency","request_id":"f0114146-9027-4063-9396-1f88aca8c9f1","method":"POST","route":"/internal/account-deletion/purge/run","status_code":401,"duration_ms":4.400100007653236,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.507Z","reqId":"f0114146-9027-4063-9396-1f88aca8c9f1","res":{},"responseTime":4.400100007653236,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.508Z","reqId":"1081f2e0-2ba5-4296-ae14-7c1c644f99ce","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.510Z","reqId":"1081f2e0-2ba5-4296-ae14-7c1c644f99ce","request_id":"1081f2e0-2ba5-4296-ae14-7c1c644f99ce","event_type":"request_latency","request_id":"1081f2e0-2ba5-4296-ae14-7c1c644f99ce","method":"POST","route":"/internal/account-deletion/purge/run","status_code":202,"duration_ms":1.6253000050783157,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.510Z","reqId":"1081f2e0-2ba5-4296-ae14-7c1c644f99ce","res":{},"responseTime":1.6253000050783157,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.516Z","reqId":"f19cdc7e-1fc3-4d21-acea-e5c25b309d73","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.517Z","reqId":"f19cdc7e-1fc3-4d21-acea-e5c25b309d73","request_id":"f19cdc7e-1fc3-4d21-acea-e5c25b309d73","event_type":"request_latency","request_id":"f19cdc7e-1fc3-4d21-acea-e5c25b309d73","method":"POST","route":"/internal/account-deletion/purge/run","status_code":202,"duration_ms":0.7026000022888184,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.517Z","reqId":"f19cdc7e-1fc3-4d21-acea-e5c25b309d73","res":{},"responseTime":0.7026000022888184,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.518Z","reqId":"edb92805-d7f1-4f8a-b4ce-bfa074446a5e","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.519Z","reqId":"edb92805-d7f1-4f8a-b4ce-bfa074446a5e","request_id":"edb92805-d7f1-4f8a-b4ce-bfa074446a5e","event_type":"request_latency","request_id":"edb92805-d7f1-4f8a-b4ce-bfa074446a5e","method":"HEAD","route":"/internal/account-deletion/purge/run","status_code":202,"duration_ms":0.7008000016212463,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.519Z","reqId":"edb92805-d7f1-4f8a-b4ce-bfa074446a5e","res":{},"responseTime":0.7008000016212463,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.542Z","reqId":"9826c3d1-f794-4162-8be9-1041f93521c2","request_id":"9826c3d1-f794-4162-8be9-1041f93521c2","err":{"type":"Object","message":"Missing or invalid cron secret","stack":"","code":"unauthorized"},"requestId":"9826c3d1-f794-4162-8be9-1041f93521c2","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.543Z","reqId":"9826c3d1-f794-4162-8be9-1041f93521c2","request_id":"9826c3d1-f794-4162-8be9-1041f93521c2","event_type":"request_latency","request_id":"9826c3d1-f794-4162-8be9-1041f93521c2","method":"POST","route":"/internal/account-deletion/purge/run","status_code":401,"duration_ms":1.0856000036001205,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.543Z","reqId":"9826c3d1-f794-4162-8be9-1041f93521c2","res":{},"responseTime":1.0856000036001205,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.544Z","reqId":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.545Z","reqId":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","request_id":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","err":{"type":"Object","message":"Missing or invalid cron secret","stack":"","code":"unauthorized"},"requestId":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.546Z","reqId":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","request_id":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","event_type":"request_latency","request_id":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","method":"POST","route":"/internal/account-deletion/purge/run","status_code":401,"duration_ms":1.2291000038385391,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.546Z","reqId":"71a8d27c-f94e-4c4b-b57c-55e56508acd8","res":{},"responseTime":1.2291000038385391,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.547Z","reqId":"d29d3036-99e2-484e-b053-ae86bd2cd237","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.548Z","reqId":"d29d3036-99e2-484e-b053-ae86bd2cd237","request_id":"d29d3036-99e2-484e-b053-ae86bd2cd237","err":{"type":"Object","message":"Missing or invalid cron secret","stack":"","code":"unauthorized"},"requestId":"d29d3036-99e2-484e-b053-ae86bd2cd237","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.549Z","reqId":"d29d3036-99e2-484e-b053-ae86bd2cd237","request_id":"d29d3036-99e2-484e-b053-ae86bd2cd237","event_type":"request_latency","request_id":"d29d3036-99e2-484e-b053-ae86bd2cd237","method":"POST","route":"/internal/account-deletion/purge/run","status_code":401,"duration_ms":1.3722000122070312,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.549Z","reqId":"d29d3036-99e2-484e-b053-ae86bd2cd237","res":{},"responseTime":1.3722000122070312,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.575Z","reqId":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","request_id":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","err":{"type":"Object","message":"Authentication required.","stack":"","code":"unauthorized"},"requestId":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.577Z","reqId":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","request_id":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","event_type":"request_latency","request_id":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","method":"POST","route":"/me/account/deletion/reauth","status_code":401,"duration_ms":8.955899998545647,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.577Z","reqId":"f74ed39e-fa39-4c41-b22b-e3236d89b97c","res":{},"responseTime":8.955899998545647,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.580Z","reqId":"5d66715c-e597-45c4-a301-6b190aa70c52","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.599Z","reqId":"aba56d85-9909-4421-936a-fceaff82bf45","req":{},"msg":"incoming request"}
+{"level":30,"time":"2026-12-21T03:44:01.583Z","reqId":"5d66715c-e597-45c4-a301-6b190aa70c52","request_id":"5d66715c-e597-45c4-a301-6b190aa70c52","err":{"type":"Object","message":"Authentication required.","stack":"","code":"unauthorized"},"requestId":"5d66715c-e597-45c4-a301-6b190aa70c52","msg":"request rejected with domain error"}
+{"level":30,"time":"2026-12-21T03:44:01.584Z","reqId":"5d66715c-e597-45c4-a301-6b190aa70c52","request_id":"5d66715c-e597-45c4-a301-6b190aa70c52","event_type":"request_latency","request_id":"5d66715c-e597-45c4-a301-6b190aa70c52","method":"POST","route":"/me/account/deletion","status_code":401,"duration_ms":3.866799995303154,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.584Z","reqId":"5d66715c-e597-45c4-a301-6b190aa70c52","res":{},"responseTime":3.866799995303154,"msg":"request completed"}
+{"level":30,"time":"2026-12-21T03:44:01.603Z","reqId":"aba56d85-9909-4421-936a-fceaff82bf45","request_id":"aba56d85-9909-4421-936a-fceaff82bf45","msg":"Route POST:/internal/account-deletion/purge/run not found"}
+{"level":30,"time":"2026-12-21T03:44:01.606Z","reqId":"aba56d85-9909-4421-936a-fceaff82bf45","request_id":"aba56d85-9909-4421-936a-fceaff82bf45","event_type":"request_latency","request_id":"aba56d85-9909-4421-936a-fceaff82bf45","method":"POST","route":"/internal/account-deletion/purge/run","status_code":404,"duration_ms":5.1808000057935715,"msg":"request_completed"}
+{"level":30,"time":"2026-12-21T03:44:01.607Z","reqId":"aba56d85-9909-4421-936a-fceaff82bf45","res":{},"responseTime":5.1808000057935715,"msg":"request completed"}
+
+ Test Files  34 passed (34)
+      Tests  552 passed (552)
+   Start at  22:43:53
+   Duration  69.99s (transform 50.40s, setup 0ms, import 110.35s, tests 182.72s, environment 13ms)
+

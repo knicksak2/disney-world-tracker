@@ -76,6 +76,51 @@ describe('CrowdCalendarScreen', () => {
       expect.stringMatching(/^\/crowd-calendar\?from=.*&to=.*$/),
     );
   });
+
+  it('shows a loading indicator while the crowd forecast request is pending', async () => {
+    mockApiRequest.mockReturnValue(new Promise(() => {}));
+
+    renderScreen();
+
+    expect(screen.getByTestId('crowd-calendar-loading')).toBeTruthy();
+    expect(screen.getByText('Loading crowd forecast…')).toBeTruthy();
+    expect(screen.queryByTestId('crowd-calendar-error')).toBeNull();
+  });
+
+  it('shows an error card on failure and retries successfully when Try again is pressed', async () => {
+    const today = new Date().toISOString().split('T')[0];
+    mockApiRequest.mockRejectedValueOnce(new Error('Network timeout'));
+
+    renderScreen();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('crowd-calendar-error')).toBeTruthy();
+      expect(screen.getByText("Couldn't load crowd forecast")).toBeTruthy();
+      expect(screen.getByText('Try again')).toBeTruthy();
+    });
+
+    mockApiRequest.mockResolvedValueOnce({
+      days: [
+        {
+          date: today,
+          park: 'Magic Kingdom',
+          forecastIndex: 6,
+          parkHours: { openTime: '2026-08-07T09:00:00Z', closeTime: '2026-08-07T22:00:00Z' },
+          earlyEntry: false,
+          extendedEvening: false,
+          ticketedEvent: false,
+        },
+      ],
+    });
+
+    fireEvent.press(screen.getByText('Try again'));
+
+    await waitFor(() => {
+      expect(mockApiRequest).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Day detail')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('crowd-calendar-error')).toBeNull();
+  });
 });
 
 /**

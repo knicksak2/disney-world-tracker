@@ -1,0 +1,8 @@
+
+> disney-world-tracker@0.0.0 build:shared
+> npm run build --workspace packages/shared
+
+
+> @dwt/shared@0.0.0 build
+> tsc -p tsconfig.build.json
+
