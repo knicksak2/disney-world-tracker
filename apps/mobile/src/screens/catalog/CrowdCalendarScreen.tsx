@@ -35,6 +35,30 @@ function getWeatherIcon(cond?: string): string {
   }
 }
 
+function getDayForecastIndex(day: CrowdCalendarDayDTO, selectedPark: Park | 'All'): number {
+  return selectedPark === 'All' ? (day.resortForecastIndex ?? day.forecastIndex) : day.forecastIndex;
+}
+
+function getDayExpectedWait(day: CrowdCalendarDayDTO, selectedPark: Park | 'All'): number | undefined {
+  return selectedPark === 'All'
+    ? (day.resortExpectedAvgWaitMinutes ?? day.expectedAvgWaitMinutes)
+    : day.expectedAvgWaitMinutes;
+}
+
+function getBestParkForDay(day: CrowdCalendarDayDTO): Park {
+  if (!day.allParks || day.allParks.length === 0) return 'Magic Kingdom';
+  return day.allParks.reduce((best, cur) => {
+    if (cur.forecastIndex < best.forecastIndex) return cur;
+    if (
+      cur.forecastIndex === best.forecastIndex &&
+      (cur.expectedAvgWaitMinutes ?? Infinity) < (best.expectedAvgWaitMinutes ?? Infinity)
+    ) {
+      return cur;
+    }
+    return best;
+  }, day.allParks[0]!).park;
+}
+
 export default function CrowdCalendarScreen(): JSX.Element {
   const styles = useStyles();
   const t = useAppTheme();
@@ -87,21 +111,32 @@ export default function CrowdCalendarScreen(): JSX.Element {
     if (!data?.days || data.days.length === 0) return null;
     const futureDays = data.days.filter((d) => d.date >= todayStr);
     if (futureDays.length === 0) return null;
-    return futureDays.reduce((min, d) => (d.forecastIndex < min.forecastIndex ? d : min), futureDays[0]!);
-  }, [data, todayStr]);
+    return futureDays.reduce(
+      (min, d) =>
+        getDayForecastIndex(d, selectedPark) < getDayForecastIndex(min, selectedPark) ? d : min,
+      futureDays[0]!,
+    );
+  }, [data, todayStr, selectedPark]);
 
   const selectedDayInfo = useMemo(() => {
     if (!activeDate || !data?.days) return null;
     return data.days.find((d) => d.date === activeDate);
   }, [activeDate, data]);
 
+  const selectedDayForecastIndex = selectedDayInfo
+    ? getDayForecastIndex(selectedDayInfo, selectedPark)
+    : null;
+  const selectedDayExpectedWait = selectedDayInfo
+    ? getDayExpectedWait(selectedDayInfo, selectedPark)
+    : undefined;
+
   const getLevelInfo = (index: number) => {
     const lvl = Math.max(1, Math.min(10, Math.round(index > 2 ? index : index * 5)));
     let color: string = t.color.textSecondary;
     let label = 'Unknown';
-    if (lvl <= 3) { color = crowd.quiet; label = 'Quiet'; }
-    else if (lvl <= 5) { color = crowd.belowAverage; label = 'Below Average'; }
-    else if (lvl <= 7) { color = t.color.accent; label = 'Moderate'; }
+    if (lvl <= 2) { color = crowd.quiet; label = 'Quiet'; }
+    else if (lvl <= 4) { color = crowd.belowAverage; label = 'Below Average'; }
+    else if (lvl <= 6) { color = t.color.accent; label = 'Moderate'; }
     else if (lvl <= 8) { color = crowd.high; label = 'High'; }
     else { color = crowd.peak; label = 'Peak'; }
     return { level: lvl, color, label };
@@ -121,13 +156,14 @@ export default function CrowdCalendarScreen(): JSX.Element {
       );
     }
 
-    const { color } = getLevelInfo(dayData.forecastIndex);
+    const dayIndex = getDayForecastIndex(dayData, selectedPark);
+    const { color, level } = getLevelInfo(dayIndex);
     
     return (
       <Pressable
         style={[styles.dayCell, { backgroundColor: color }, isSelected && styles.dayCellSelected]}
         onPress={() => setSelectedDate(dateStr)}
-        accessibilityLabel={`Crowd level ${getLevelInfo(dayData.forecastIndex).level} for ${dateStr}`}
+        accessibilityLabel={`Crowd level ${level} for ${dateStr}`}
       >
         <Text style={[styles.dayText, isSelected && styles.dayTextSelected]}>{date.day}</Text>
         {isBest && <Text style={styles.bestStar}>★</Text>}
@@ -166,7 +202,7 @@ export default function CrowdCalendarScreen(): JSX.Element {
             <View style={{ flex: 1 }}>
               <Text style={styles.bestBannerTitle}>Best day: {bestDay.date}</Text>
               <Text style={styles.bestBannerSub}>
-                Crowd level {getLevelInfo(bestDay.forecastIndex).level}/10 — head to {selectedPark === 'All' ? 'Magic Kingdom' : selectedPark}
+                Crowd level {getLevelInfo(getDayForecastIndex(bestDay, selectedPark)).level}/10 — head to {selectedPark === 'All' ? getBestParkForDay(bestDay) : selectedPark}
               </Text>
             </View>
           </View>
@@ -204,9 +240,9 @@ export default function CrowdCalendarScreen(): JSX.Element {
             <Text style={styles.legendText}>Packed</Text>
           </View>
           
-          {activeDate && selectedDayInfo && (
+          {activeDate && selectedDayInfo && selectedDayForecastIndex != null && (
             <Text style={styles.dayCap}>
-              Selected <Text style={{ fontWeight: '700' }}>{activeDate}</Text> · Level <Text style={{ fontWeight: '700' }}>{getLevelInfo(selectedDayInfo.forecastIndex).level} / 10</Text> — {getLevelInfo(selectedDayInfo.forecastIndex).label}
+              Selected <Text style={{ fontWeight: '700' }}>{activeDate}</Text> · Level <Text style={{ fontWeight: '700' }}>{getLevelInfo(selectedDayForecastIndex).level} / 10</Text> — {getLevelInfo(selectedDayForecastIndex).label}
             </Text>
           )}
         </Card>
@@ -240,20 +276,20 @@ export default function CrowdCalendarScreen(): JSX.Element {
           </Card>
         )}
 
-        {activeDate && selectedDayInfo && (
+        {activeDate && selectedDayInfo && selectedDayForecastIndex != null && (
           <>
             <SectionLabel>Day detail</SectionLabel>
             <Card>
               <View style={styles.levelHero}>
-                <View style={[styles.lvlBadge, { backgroundColor: getLevelInfo(selectedDayInfo.forecastIndex).color }]}>
-                  <Text style={styles.lvlBadgeNum}>{getLevelInfo(selectedDayInfo.forecastIndex).level}</Text>
+                <View style={[styles.lvlBadge, { backgroundColor: getLevelInfo(selectedDayForecastIndex).color }]}>
+                  <Text style={styles.lvlBadgeNum}>{getLevelInfo(selectedDayForecastIndex).level}</Text>
                   <Text style={styles.lvlBadgeOut}>/ 10</Text>
                 </View>
                 <View style={styles.levelHeroText}>
-                  <Text style={styles.levelHeroTitle}>{getLevelInfo(selectedDayInfo.forecastIndex).label}</Text>
+                  <Text style={styles.levelHeroTitle}>{getLevelInfo(selectedDayForecastIndex).label}</Text>
                   <Text style={styles.levelHeroSub}>
-                    {selectedDayInfo.expectedAvgWaitMinutes != null
-                      ? `Expected standby wait ~${selectedDayInfo.expectedAvgWaitMinutes} min`
+                    {selectedDayExpectedWait != null
+                      ? `Expected standby wait ~${selectedDayExpectedWait} min`
                       : 'Based on typical history.'}
                   </Text>
                 </View>
@@ -266,7 +302,7 @@ export default function CrowdCalendarScreen(): JSX.Element {
                 <Card>
                   {selectedDayInfo.allParks.map((p, idx) => {
                     const info = getLevelInfo(p.forecastIndex);
-                    const isSelected = (selectedPark === 'All' && p.park === 'Magic Kingdom') || selectedPark === p.park;
+                    const isSelected = selectedPark === p.park;
                     const isLast = idx === (selectedDayInfo.allParks?.length ?? 0) - 1;
                     return (
                       <Pressable
@@ -307,10 +343,10 @@ export default function CrowdCalendarScreen(): JSX.Element {
                   {selectedDayInfo.parkHours?.openTime ? `${new Date(selectedDayInfo.parkHours.openTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit'})} - ${new Date(selectedDayInfo.parkHours.closeTime!).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit'})}` : 'Unknown'}
                 </Text>
               </View>
-              {selectedDayInfo.expectedAvgWaitMinutes != null && (
+              {selectedDayExpectedWait != null && (
                 <View style={styles.infoRow}>
                   <Text style={styles.infoKey}>Expected Standby Avg</Text>
-                  <Text style={styles.infoVal}>~{selectedDayInfo.expectedAvgWaitMinutes} min</Text>
+                  <Text style={styles.infoVal}>~{selectedDayExpectedWait} min</Text>
                 </View>
               )}
               {selectedDayInfo.llMultipassPriceCents != null && (

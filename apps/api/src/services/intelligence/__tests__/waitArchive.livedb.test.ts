@@ -654,7 +654,7 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
 
     const pending = await repo.getWaitForecastLogsToReconcile(TARGET);
     const byLead = new Map(pending.map((p) => [p.lead_days, p.model_version]));
-    expect(byLead.get(7)).toBe(2);
+    expect(byLead.get(7)).toBe(3);
     expect(byLead.get(3)).toBe(1);
   });
 
@@ -676,16 +676,16 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
     expect((await repo.getWaitForecastAccuracies([expId]))[0]!.raw_model_version).toBe(1);
 
     await repo.upsertWaitForecastAccuracies([
-      { ...base, raw_mae: 2, raw_bias: 2, raw_sample_count: 1, raw_model_version: 2 },
+      { ...base, raw_mae: 2, raw_bias: 2, raw_sample_count: 1, raw_model_version: 3 },
     ]);
     const after = await repo.getWaitForecastAccuracies([expId]);
-    expect(after[0]!.raw_model_version).toBe(2);
+    expect(after[0]!.raw_model_version).toBe(3);
     expect(after[0]!.raw_sample_count).toBe(1);
 
     // Omitted on write: the running version.
     await repo.upsertWaitForecastAccuracies([{ ...base, lead_days: 3 }]);
     const lead3 = (await repo.getWaitForecastAccuracies([expId])).find((a) => a.lead_days === 3);
-    expect(lead3!.raw_model_version).toBe(2);
+    expect(lead3!.raw_model_version).toBe(3);
   });
 
   describe('getTopExperiencesByBaseline (R18.2)', () => {
@@ -874,7 +874,7 @@ describe.skipIf(!DB_AVAILABLE)('crowd_forecast_log read + prune (live Postgres)'
     ]);
     const after = await repo.getForecastLogsToReconcile(PARK, date);
     expect(after[0]!.forecast_index).toBeCloseTo(1.2, 4);
-    expect(after[0]!.model_version).toBe(2);
+    expect(after[0]!.model_version).toBe(3);
 
     // Reconcile re-upserts the row it read, so the stored version is preserved.
     await repo.upsertForecastLogs([{ ...after[0]!, model_version: 1, observed_index: 1.1, error: 0.1 }]);
@@ -894,14 +894,14 @@ describe.skipIf(!DB_AVAILABLE)('crowd_forecast_log read + prune (live Postgres)'
     expect((await repo.getForecastAccuracies(PARK))[0]!.model_version).toBe(1);
 
     await repo.upsertForecastAccuracies([
-      { park: PARK, lead_days: 3, mae: 0.05, bias: 0.05, sample_count: 1, model_version: 2 },
+      { park: PARK, lead_days: 3, mae: 0.05, bias: 0.05, sample_count: 1, model_version: 3 },
     ]);
     const after = await repo.getForecastAccuracies(PARK);
-    expect(after[0]!.model_version).toBe(2);
+    expect(after[0]!.model_version).toBe(3);
     expect(after[0]!.sample_count).toBe(1);
 
     await repo.upsertForecastAccuracies([{ park: PARK, lead_days: 1, mae: 0, bias: 0, sample_count: 0 }]);
     const lead1 = (await repo.getForecastAccuracies(PARK)).find((a) => a.lead_days === 1);
-    expect(lead1!.model_version).toBe(2);
+    expect(lead1!.model_version).toBe(3);
   });
 });

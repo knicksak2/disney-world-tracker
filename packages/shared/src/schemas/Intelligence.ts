@@ -11,6 +11,8 @@ export const crowdCalendarDaySchema = z.object({
   date: z.string(),
   park: parkSchema,
   forecastIndex: z.number(),
+  resortForecastIndex: z.number().optional(),
+  resortExpectedAvgWaitMinutes: z.number().optional(),
   observedIndex: z.number().optional(),
   // R7.5 — the frozen forecast as issued, never recomputed with hindsight.
   capturedForecast: z.object({

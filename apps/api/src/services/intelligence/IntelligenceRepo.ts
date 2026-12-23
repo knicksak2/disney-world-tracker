@@ -493,13 +493,14 @@ export class IntelligenceRepo {
         sample_count = CASE WHEN park_crowd_index.source = 'observed' AND EXCLUDED.source = 'seed' THEN park_crowd_index.sample_count ELSE EXCLUDED.sample_count END,
         source = CASE WHEN park_crowd_index.source = 'observed' AND EXCLUDED.source = 'seed' THEN park_crowd_index.source ELSE EXCLUDED.source END
     `;
+    const deduped = dedupeByKey(indices, i => `${i.park}|${toDateKey(i.date)}`);
     await this.pool.query(query, [
-      indices.map(i => i.park),
-      indices.map(i => i.date),
-      indices.map(i => i.crowd_index),
-      indices.map(i => i.daily_avg_wait),
-      indices.map(i => i.sample_count),
-      indices.map(i => i.source || 'observed'),
+      deduped.map(i => i.park),
+      deduped.map(i => toDateKey(i.date)),
+      deduped.map(i => i.crowd_index),
+      deduped.map(i => i.daily_avg_wait),
+      deduped.map(i => i.sample_count),
+      deduped.map(i => i.source || 'observed'),
     ]);
   }
 

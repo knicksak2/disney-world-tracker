@@ -250,7 +250,7 @@ describe('Property 26: served wait bias correction at promoted parks (R20.1-R20.
     expect(stale.correctedExperienceIds.size).toBe(0);
 
     const current = await makeService(
-      makeRepo([accRow({ lead_days: 1, raw_bias: 14, raw_sample_count: 300, raw_model_version: 2 })]),
+      makeRepo([accRow({ lead_days: 1, raw_bias: 14, raw_sample_count: 300, raw_model_version: 3 })]),
       { servedParks: SERVED },
     ).getDaySnapshotWithRaw!([EXP], MK, TOMORROW);
     expect(current.rawWaits[EXP]![13]).toBeGreaterThan(15);

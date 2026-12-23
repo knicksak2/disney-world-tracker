@@ -116,7 +116,7 @@ function predictionOver(state: State) {
 }
 
 interface Sample {
-  version: 1 | 2;
+  version: 1 | 3;
   waitError: number;
   crowdError: number;
 }
@@ -243,7 +243,7 @@ describe('Feature: crowd-calendar — deploy transition to the fixed crowd model
           for (let i = 0; i < 40; i++) {
             if (old.has(i)) samples.push({ version: 1, waitError: 14, crowdError: 0.25 });
             else {
-              samples.push({ version: 2, waitError: waitErrors[k]!, crowdError: crowdErrors[k]! });
+              samples.push({ version: 3, waitError: waitErrors[k]!, crowdError: crowdErrors[k]! });
               k++;
             }
           }
@@ -253,14 +253,14 @@ describe('Feature: crowd-calendar — deploy transition to the fixed crowd model
 
           const wait = state.waitAcc.find((a) => a.lead_days === 1)!;
           expect(wait.raw_sample_count).toBe(30);
-          expect(wait.raw_model_version).toBe(2);
+          expect(wait.raw_model_version).toBe(3);
           expect(Math.abs(wait.raw_bias!)).toBeLessThan(1);
           // The served tally still scores every row.
           expect(wait.sample_count).toBe(340);
 
           const crowd = state.crowdAcc.find((a) => a.lead_days === 3)!;
           expect(crowd.sample_count).toBe(30);
-          expect(crowd.model_version).toBe(2);
+          expect(crowd.model_version).toBe(3);
           expect(Math.abs(crowd.bias)).toBeLessThan(0.05);
 
           // The correction resumes on the fixed model's own (near-zero) bias.

@@ -442,6 +442,39 @@ describe('Feature: crowd-calendar', () => {
         { numRuns: 100 }
       );
     });
+
+    // Feature: crowd-calendar, Property 31: Calibrated display scale is monotonic, centered at 1.0 -> 5, slope 10
+    it('Property 31: displayLevel is monotonic, centered at 1.0 -> 5, and steps by 1 per 0.10 ratio', () => {
+      fc.assert(
+        fc.property(
+          fc.double({ min: 0.4, max: 3.0, noNaN: true }),
+          fc.double({ min: 0.4, max: 3.0, noNaN: true }),
+          (a, b) => {
+            const lo = Math.min(a, b);
+            const hi = Math.max(a, b);
+            const lLo = displayLevel(lo);
+            const lHi = displayLevel(hi);
+            expect(Number.isInteger(lLo)).toBe(true);
+            expect(lLo).toBeGreaterThanOrEqual(1);
+            expect(lHi).toBeLessThanOrEqual(10);
+            expect(lHi).toBeGreaterThanOrEqual(lLo);
+          },
+        ),
+        { numRuns: 200 },
+      );
+
+      expect(displayLevel(0.6)).toBe(1);
+      expect(displayLevel(0.7)).toBe(2);
+      expect(displayLevel(0.8)).toBe(3);
+      expect(displayLevel(0.9)).toBe(4);
+      expect(displayLevel(1.0)).toBe(5);
+      expect(displayLevel(1.1)).toBe(6);
+      expect(displayLevel(1.2)).toBe(7);
+      expect(displayLevel(1.3)).toBe(8);
+      expect(displayLevel(1.4)).toBe(9);
+      expect(displayLevel(1.5)).toBe(10);
+      expect(displayLevel(2.0)).toBe(10);
+    });
   });
 
   describe('Property 4: Crowd forecast is defined with zero history', () => {

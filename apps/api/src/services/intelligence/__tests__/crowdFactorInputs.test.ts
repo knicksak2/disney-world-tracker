@@ -176,13 +176,14 @@ describe('crowdFactorInputs (crowd-calendar R21)', () => {
     expect(effectiveSeasonalPrior(0.8, true, 1)).toBe(0.8);
   });
 
-  it('model version: the running model is 2; only 2 or a missing value counts as current (R21.6, R21.7)', () => {
-    expect(CROWD_FORECAST_MODEL_VERSION).toBe(2);
-    expect(isCurrentCrowdModelVersion(2)).toBe(true);
+  it('model version: the running model is 3; only 3 or a missing value counts as current (R21.6, R21.7, R22.5)', () => {
+    expect(CROWD_FORECAST_MODEL_VERSION).toBe(3);
+    expect(isCurrentCrowdModelVersion(3)).toBe(true);
     expect(isCurrentCrowdModelVersion(undefined)).toBe(true);
     expect(isCurrentCrowdModelVersion(null)).toBe(true);
     expect(isCurrentCrowdModelVersion(1)).toBe(false);
-    expect(isCurrentCrowdModelVersion(3)).toBe(false);
+    expect(isCurrentCrowdModelVersion(2)).toBe(false);
+    expect(isCurrentCrowdModelVersion(4)).toBe(false);
     expect(isCurrentCrowdModelVersion(0)).toBe(false);
   });
 });

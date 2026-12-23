@@ -39,8 +39,13 @@ function getNthWeekday(year: number, month: number, weekday: number, n: number):
   return date;
 }
 
+const DAY_MS = 86_400_000;
+
 /**
- * Returns a seasonal prior multiplier (~[0.8, 1.6]) for a given date.
+ * Returns a rule-computed seasonal prior multiplier (~[0.8, 1.6]) for a given date (R22.2).
+ * All floating holidays and break windows are computed algorithmically per year.
+ * Overlapping holiday windows take the maximum multiplier before falling back to
+ * off-peak January (0.8) or neutral (1.0).
  */
 export function seasonalPrior(dateStr: string): number {
   const date = new Date(`${dateStr}T00:00:00Z`);
@@ -48,35 +53,86 @@ export function seasonalPrior(dateStr: string): number {
   const month = date.getUTCMonth();
   const day = date.getUTCDate();
   const time = date.getTime();
-  
-  // Easter-anchored Spring Break
-  const easter = getEaster(year);
-  const springBreakStart = new Date(easter.getTime() - 14 * 86400000);
-  const springBreakEnd = new Date(easter.getTime() + 7 * 86400000);
-  
-  // Thanksgiving window (4th Thursday in Nov)
-  const thanksgiving = getNthWeekday(year, 10, 4, 4);
-  const thanksgivingStart = new Date(thanksgiving.getTime() - 4 * 86400000);
-  const thanksgivingEnd = new Date(thanksgiving.getTime() + 3 * 86400000);
+
+  const matches: number[] = [];
 
   // Winter break (~Dec 20 to Jan 5)
-  const isWinterBreak = (month === 11 && day >= 20) || (month === 0 && day <= 5);
-  
-  // Summer break (~June 15 to Aug 15)
-  const isSummerBreak = (month === 5 && day >= 15) || month === 6 || (month === 7 && day <= 15);
+  if ((month === 11 && day >= 20) || (month === 0 && day <= 5)) {
+    matches.push(1.6);
+  }
 
-  if (isWinterBreak) return 1.6;
-  if (time >= thanksgivingStart.getTime() && time <= thanksgivingEnd.getTime()) return 1.5;
-  if (time >= springBreakStart.getTime() && time <= springBreakEnd.getTime()) return 1.4;
-  if (isSummerBreak) return 1.3;
-  
-  // Holidays (Memorial Day, Labor Day, Columbus Day, etc.)
-  const memorialDay = getNthWeekday(year, 4, 1, 5); // Usually last Monday, using 5 will handle it or fallback
-  if (Math.abs(time - memorialDay.getTime()) < 3 * 86400000) return 1.3;
-  
-  const laborDay = getNthWeekday(year, 8, 1, 1);
-  if (Math.abs(time - laborDay.getTime()) < 3 * 86400000) return 1.3;
-  
+  // Thanksgiving window (4th Thursday in Nov): [Thu - 4d, Thu + 3d]
+  const thanksgiving = getNthWeekday(year, 10, 4, 4).getTime();
+  if (time >= thanksgiving - 4 * DAY_MS && time <= thanksgiving + 3 * DAY_MS) {
+    matches.push(1.5);
+  }
+
+  // Easter-anchored Spring Break: [Easter - 14d, Easter + 7d]
+  const easter = getEaster(year).getTime();
+  if (time >= easter - 14 * DAY_MS && time <= easter + 7 * DAY_MS) {
+    matches.push(1.4);
+  }
+
+  // Independence Day peak (Jul 3-5)
+  if (month === 6 && day >= 3 && day <= 5) {
+    matches.push(1.4);
+  }
+
+  // Summer break (~June 15 to Aug 15)
+  if ((month === 5 && day >= 15) || month === 6 || (month === 7 && day <= 15)) {
+    matches.push(1.3);
+  }
+
+  // Memorial Day (last Monday in May): |d - Memorial| < 3d
+  const memorialDay = getNthWeekday(year, 4, 1, 5).getTime();
+  if (Math.abs(time - memorialDay) < 3 * DAY_MS) {
+    matches.push(1.3);
+  }
+
+  // Labor Day (1st Monday in Sep): |d - Labor| < 3d
+  const laborDay = getNthWeekday(year, 8, 1, 1).getTime();
+  if (Math.abs(time - laborDay) < 3 * DAY_MS) {
+    matches.push(1.3);
+  }
+
+  // Presidents' Day / Northeast Winter Break (3rd Monday in Feb): [Mon - 3d, Mon + 6d]
+  const presidentsDay = getNthWeekday(year, 1, 1, 3).getTime();
+  if (time >= presidentsDay - 3 * DAY_MS && time <= presidentsDay + 6 * DAY_MS) {
+    matches.push(1.25);
+  }
+
+  // Columbus / Indigenous Peoples' Day (2nd Monday in Oct): [Mon - 3d, Mon + 1d]
+  const columbusDay = getNthWeekday(year, 9, 1, 2).getTime();
+  if (time >= columbusDay - 3 * DAY_MS && time <= columbusDay + 1 * DAY_MS) {
+    matches.push(1.25);
+  }
+
+  // Mid-March Spring Break floor (Mar 10-25) for years when Easter falls late
+  if (month === 2 && day >= 10 && day <= 25) {
+    matches.push(1.2);
+  }
+
+  // MLK Weekend (3rd Monday in Jan): [Mon - 3d, Mon] (overrides Jan 0.8 off-peak)
+  const mlkDay = getNthWeekday(year, 0, 1, 3).getTime();
+  if (time >= mlkDay - 3 * DAY_MS && time <= mlkDay) {
+    matches.push(1.2);
+  }
+
+  // Mardi Gras (Shrove Tuesday = Easter - 47d): [Tue - 3d, Tue]
+  const mardiGras = easter - 47 * DAY_MS;
+  if (time >= mardiGras - 3 * DAY_MS && time <= mardiGras) {
+    matches.push(1.15);
+  }
+
+  // Veterans Day (Nov 10-11)
+  if (month === 10 && (day === 10 || day === 11)) {
+    matches.push(1.1);
+  }
+
+  if (matches.length > 0) {
+    return Math.max(...matches);
+  }
+
   // Off-peak (January after the break). September is ordinary (1.0) per
   // crowd-calendar R21.5: observed September crowds ran 0.97-1.05x the
   // ordinary Oct-Dec days at all four parks in 2026.

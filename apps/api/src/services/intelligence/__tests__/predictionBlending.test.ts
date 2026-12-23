@@ -179,6 +179,6 @@ describe('Prediction Blending (Task 4.4)', () => {
     });
 
     const day = await service.getCrowdCalendarDay('Magic Kingdom', new Date('2026-08-15T00:00:00Z'));
-    expect(day.forecastIndex).toBe(3); // displayLevel(0.6) = 3 (Quiet)
+    expect(day.forecastIndex).toBe(1); // displayLevel(0.6) = 1 (Quiet under R22.1)
   });
 });

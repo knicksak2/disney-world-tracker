@@ -364,7 +364,7 @@ Concrete defaults so nothing is left to guess. Override via env where noted.
 - **Season buckets:** 4 — Winter (Dec–Feb), Spring (Mar–May), Summer (Jun–Aug), Fall (Sep–Nov). Coarse on purpose so they densify.
 - **Forecast capture lead times:** `[30, 14, 7, 3, 1]` days.
 - **Weather forecast horizon:** `14` days; beyond it, weather adjustment = 1.0.
-- **Bounds (clamps):** forecast index (continuous ratio, 1.0 = typical) `[0.4, 3.0]`; crowd multiplier `[0.4, 2.0]`; weather adjustment `[0.75, 1.25]`; calibration bias correction `±0.5` **ratio-scale** units. All internal crowd values share the ratio scale; `displayLevel` (`round(5 × ratio)`, clamped 1–10) is the only conversion to the display scale.
+- **Bounds (clamps):** forecast index (continuous ratio, 1.0 = typical) `[0.4, 3.0]`; crowd multiplier `[0.4, 2.0]`; weather adjustment `[0.75, 1.25]`; calibration bias correction `±0.5` **ratio-scale** units. All internal crowd values share the ratio scale; `displayLevel` (`clamp(round(5 + 10 × (ratio − 1.0)), 1, 10)`, `DISPLAY_LEVEL_CENTER = 5`, `DISPLAY_LEVEL_SLOPE = 10` per R22.1) is the only conversion to the display scale. `forecastAccuracy.meanAbsoluteErrorLevels` multiplies ratio MAE by `DISPLAY_LEVEL_SLOPE`.
 - **Standard Operating Hours fallback:** `9:00 AM`–`9:00 PM` ET.
 - **Cadences:** percentiles, `experience_event_impact`, and `ride_cascade` recompute once per `24` h; sampling every pass.
 - **Retention:** `wait_samples` pruned to `30` days; `crowd_forecast_log` retained until reconciled + `90` days; `experience_daily_signals` retained `400` days (year-over-year), forward window `120` days.
@@ -386,7 +386,8 @@ Concrete defaults so nothing is left to guess. Override via env where noted.
   - Caps unchanged: Lightning Lane `0.7-1.4`, open hours `0.9-1.2`. With per-park medians they bind on 0-23% of days (October, just after the price jump) and bound one-day outliers.
   - `SEASONAL_PRIOR_IN_WINDOW_EXPONENT = 0.5`: inside the publication window (the target date is priced) the prior is applied as `prior ^ 0.5` (R2.5, R21.4). Evidence: Thanksgiving week was observed at 1.07-1.26× ordinary Nov-Dec days against a prior of 1.5 (`1.5 ^ 0.5 = 1.22`).
   - September prior `1.0` (was `0.8`; January after the 5th stays `0.8`, Labor Day ±3 days stays `1.3`).
-  - `CROWD_FORECAST_MODEL_VERSION = 2` (`1` = before R21). Bump it in the same change as any edit that moves the raw crowd forecast enough that a bias measured on the previous model would be wrong for the new one (an input, cap, prior or formula change); the bias tallies then restart (R21.7, R21.8). Do not bump it for a refactor that leaves `forecastIndex` outputs unchanged.
+  - `CROWD_FORECAST_MODEL_VERSION = 3` (`1` = before R21, `2` = R21 data-derived inputs, `3` = R22 holiday priors and normalized seed history). Bump it in the same change as any edit that moves the raw crowd forecast enough that a bias measured on the previous model would be wrong for the new one (an input, cap, prior or formula change); the bias tallies then restart (R21.7, R21.8). Do not bump it for a refactor that leaves `forecastIndex` outputs unchanged.
+  - Seed normalization (R22.4): `SEED_BASELINE_MIN_DAYS = 30`. WDW Passport levels map via `clamp(1.0 + (level − parkBaseline) / DISPLAY_LEVEL_SLOPE, 0.4, 3.0)` rounded to 3 decimals, using the park's empirical mean across all loaded HTML files when `>= 30` entries exist, else `5.0`.
 
 ### Expected accuracy after these changes — stated so it is not over-sold
 
@@ -457,7 +458,7 @@ crowdMultiplier(park, date) = clamp(forecastIndex / typical(park, dowOf(date)), 
 predictedWait(ride, date, hour) =
   max(0, tierValue(ride, date, hour) × crowdMultiplier × weatherAdjustment × eventAdjustment)
 
-displayLevel(continuousIndex) = clamp(round(5 × continuousIndex), 1, 10)   // display only; sole ratio→1–10 conversion
+displayLevel(continuousIndex) = clamp(round(DISPLAY_LEVEL_CENTER + DISPLAY_LEVEL_SLOPE × (continuousIndex − 1.0)), 1, 10)   // center=5, slope=10; display only; sole ratio→1–10 conversion
 ```
 
 **Typical inputs and the effective prior (R21).** `buildForecastFeatures` in `crowdFactorInputs.ts` builds the features from one read of the park's schedule rows for `[D − 28, D]`:
@@ -558,6 +559,24 @@ For any arbitrary set of historical daily showtime signals across trailing dates
 1. Every emitted pattern in `show_time_patterns` satisfies `sample_count >= 3`, `frequency >= 0.5`, `0 <= day_of_week <= 6`, `0 <= start_minutes <= 1440`, and `start_minutes % 5 === 0` (5-minute bucketing in Eastern Time).
 2. Slots appearing in fewer than `SHOWTIME_PATTERN_MIN_SAMPLES` (3) dates or with frequency below `SHOWTIME_PATTERN_MIN_FREQUENCY` (0.50) are excluded.
 3. In `getDaySnapshot`, real per-date showtimes (normalized from stored raw objects via `normalizeShowtimeEntries`) strictly take precedence when present (leaving `showtimesAreTypical` unset and never emitting `"[object Object]"`), while absent per-date showtimes fall back to `show_time_patterns` for that day of week formatted as ISO instants on the target date with `showtimesAreTypical: true`. Unparseable entries increment `skipped` and log a warning rather than silently dropping.
+
+### Property 31: Calibrated display scale is monotonic, centered at 1.0 → 5, and matches MAE scaling
+
+*For any* continuous ratio `x`, `displayLevel(x) = clamp(round(5 + 10 × (x − 1.0)), 1, 10)` is an integer in `[1, 10]`, monotonically non-decreasing in `x`, maps `1.0` to `5`, and moves by 1 level per `0.10` ratio step across `[0.60, 1.50]`. `forecastAccuracy.meanAbsoluteErrorLevels` scales ratio MAE by `DISPLAY_LEVEL_SLOPE` (`10`), rounded to one decimal.
+
+**Validates: Requirements 22.1**
+
+### Property 32: Rule-computed floating holiday priors hold across years, take max on overlap, and preserve R21.5
+
+*For any* year in `[2024, 2040]`, `seasonalPrior` returns `>= 1.2` on MLK Day (3rd Mon Jan, overriding Jan `0.8`), Presidents' Day / Feb Winter Break (3rd Mon Feb, `[Mon−3d, Mon+6d]`), and Columbus Day (2nd Mon Oct, `[Mon−3d, Mon+1d]`), returns `1.15` on Mardi Gras (`Easter − 47d`, `[Tue−3d, Tue]`) unless a stronger holiday overlaps, takes the maximum of overlapping windows (e.g. July 4th `1.4` over Summer `1.3`), and returns `1.0` for every September date outside the Labor Day ±3-day window.
+
+**Validates: Requirements 22.2**
+
+### Property 33: Seed normalization is bounded, per-park centered, and preserves exact calendar dates
+
+*For any* WDW Passport level `1–10` and park baseline, `normalizeSeedLevel` returns a ratio clamped to `[0.4, 3.0]` using `1.0 + (level − parkBaseline) / DISPLAY_LEVEL_SLOPE`, rounded to 3 decimals; `runSeedCrowdIndex` uses the park's empirical mean across all loaded files when `>= SEED_BASELINE_MIN_DAYS` (`30`) rows exist for that park and `5.0` otherwise. `IntelligenceRepo.upsertParkCrowdIndices` deduplicates by `(park, toDateKey(date))` and binds `toDateKey(date)` for `$2::date[]` so UTC-midnight `Date` values are never shifted backward by local timezone.
+
+**Validates: Requirements 22.4**
 
 ## Cross-Spec Dependencies & Build Order
 

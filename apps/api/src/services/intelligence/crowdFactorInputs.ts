@@ -27,11 +27,13 @@ export const SEASONAL_PRIOR_IN_WINDOW_EXPONENT = 0.5;
 
 /**
  * Version of the crowd forecast model every forecast row and bias tally is
- * stamped with (R21.6). 1 = before R21 (constant $25 / 12 h inputs). Bump it
- * whenever a change moves the raw crowd forecast enough that a bias measured on
- * the previous model would be wrong for the new one; the tallies then restart.
+ * stamped with (R21.6, R22.5). 1 = before R21 (constant $25 / 12 h inputs),
+ * 2 = R21 data-derived inputs, 3 = R22 holiday priors & normalized seed history.
+ * Bump it whenever a change moves the raw crowd forecast enough that a bias
+ * measured on the previous model would be wrong for the new one; the tallies
+ * then restart.
  */
-export const CROWD_FORECAST_MODEL_VERSION = 2;
+export const CROWD_FORECAST_MODEL_VERSION = 3;
 
 /**
  * Whether a row or tally came from the running model (R21.7). A missing value

@@ -128,4 +128,22 @@ describe('crowdCalendarDaySchema', () => {
     expect(parsed.allParks).toHaveLength(4);
     expect(parsed.allParks?.[0]?.park).toBe('Magic Kingdom');
   });
+
+  it('accepts optional resort rollup fields and rejects non-numeric values (R22.3)', () => {
+    const parsed = crowdCalendarDaySchema.parse(
+      baseDay({
+        resortForecastIndex: 7,
+        resortExpectedAvgWaitMinutes: 36,
+      }),
+    );
+    expect(parsed.resortForecastIndex).toBe(7);
+    expect(parsed.resortExpectedAvgWaitMinutes).toBe(36);
+
+    expect(() =>
+      crowdCalendarDaySchema.parse(baseDay({ resortForecastIndex: 'high' })),
+    ).toThrow();
+    expect(() =>
+      crowdCalendarDaySchema.parse(baseDay({ resortExpectedAvgWaitMinutes: '36m' })),
+    ).toThrow();
+  });
 });

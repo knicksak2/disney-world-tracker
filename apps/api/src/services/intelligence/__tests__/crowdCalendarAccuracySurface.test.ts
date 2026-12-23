@@ -77,13 +77,13 @@ function makeService(opts: Options = {}) {
 
 describe('Feature: crowd-calendar — getCrowdCalendarDay surfaces predicted vs actual (R7.5)', () => {
   it('populates observedIndex as a display level for a finalized past date', async () => {
-    // 1.06 ratio -> displayLevel round(5 * 1.06) = 5
+    // 1.06 ratio -> displayLevel round(5 + 10 * 0.06) = 6
     const service = makeService({
       observed: { crowd_index: 1.06, sample_count: 80, source: 'observed' },
     });
 
     const day = await service.getCrowdCalendarDay(PARK, PAST);
-    expect(day.observedIndex).toBe(5);
+    expect(day.observedIndex).toBe(6);
   });
 
   it('does NOT set observedIndex for a future date', async () => {
@@ -128,9 +128,9 @@ describe('Feature: crowd-calendar — getCrowdCalendarDay surfaces predicted vs 
 
     const day = await service.getCrowdCalendarDay(PARK, PAST);
 
-    expect(day.observedIndex).toBe(5); // round(5 * 1.0)
+    expect(day.observedIndex).toBe(5); // round(5 + 10 * 0)
     expect(day.capturedForecast).toEqual({
-      index: 6, // round(5 * 1.28) = 6
+      index: 8, // round(5 + 10 * 0.28) = 8
       leadDays: 7,
       capturedAt: '2026-08-13T11:10:00.000Z',
     });
@@ -156,8 +156,8 @@ describe('Feature: crowd-calendar — getCrowdCalendarDay surfaces predicted vs 
 
     const day = await service.getCrowdCalendarDay(PARK, PAST);
     expect(day.forecastAccuracy).toEqual({
-      // 0.238 ratio units x 5 = 1.19 display levels, rounded to 1 decimal.
-      meanAbsoluteErrorLevels: 1.2,
+      // 0.238 ratio units x DISPLAY_LEVEL_SLOPE (10) = 2.38, rounded to 1 decimal.
+      meanAbsoluteErrorLevels: 2.4,
       leadDays: 7,
       sampleCount: 8,
     });
@@ -206,7 +206,7 @@ describe('Feature: crowd-calendar — getCrowdCalendarDay surfaces predicted vs 
   });
 
   // Feature: crowd-calendar, Property 21: Day detail contains allParks, expectedAvgWaitMinutes, weather
-  it('populates allParks comparison and expectedAvgWaitMinutes', async () => {
+  it('populates allParks comparison, resort rollup from continuous mean, and expectedAvgWaitMinutes', async () => {
     const service = makeService({
       observed: { crowd_index: 1.0, daily_avg_wait: 33.5, sample_count: 80, source: 'observed' },
     });
@@ -218,5 +218,46 @@ describe('Feature: crowd-calendar — getCrowdCalendarDay surfaces predicted vs 
     const mk = day.allParks?.find((p) => p.park === 'Magic Kingdom');
     expect(mk?.forecastIndex).toBe(5);
     expect(mk?.expectedAvgWaitMinutes).toBe(34);
+    expect(day.resortForecastIndex).toBe(5);
+    expect(day.resortExpectedAvgWaitMinutes).toBe(32);
+  });
+
+  it('computes resortForecastIndex from the continuous 4-park mean rather than averaging rounded display levels (R22.3)', async () => {
+    // MK = 1.04 (displays 5), other 3 parks = 1.04 each (displays 5).
+    // If rounded levels were averaged: (5+5+5+5)/4 = 5.
+    // Wait — better asymmetry: MK = 1.04 (5), others = 1.14 (6) -> mean continuous = 1.115 -> display 6.
+    // Better still: MK = 1.24 (7), others = 1.04 (5) -> rounded mean = (7+5+5+5)/4 = 5.5 -> 6,
+    //   whereas continuous mean = (1.24 + 1.04*3)/4 = 1.09 -> display 6.
+    // Use MK = 1.34 (8), others = 1.04 (5): rounded avg = 5.75 -> 6; continuous = 1.115 -> 6.
+    // Use MK = 0.74 (2), others = 1.04 (5): continuous = (0.74 + 3.12)/4 = 0.965 -> 5;
+    //   rounded avg = (2 + 5 + 5 + 5)/4 = 4.25 -> 4. Clear distinction!
+    const perParkContinuous: Record<string, number> = {
+      'Magic Kingdom': 0.74, // displayLevel = 2
+      'EPCOT': 1.04,         // displayLevel = 5
+      'Hollywood Studios': 1.04, // displayLevel = 5
+      'Animal Kingdom': 1.04,    // displayLevel = 5
+    };
+    const repo = {
+      getParkCrowdIndices: vi.fn(async (park: string, dates: Date[]) => [
+        {
+          park,
+          date: dates[0],
+          crowd_index: perParkContinuous[park] ?? 1.0,
+          daily_avg_wait: 0,
+          sample_count: 0,
+          source: 'seed',
+        },
+      ]),
+      getParkScheduleSignals: vi.fn().mockResolvedValue([]),
+      getComparableCrowdIndices: vi.fn().mockResolvedValue([]),
+      getForecastAccuracies: vi.fn().mockResolvedValue([]),
+    } as unknown as IntelligenceRepo;
+
+    const service = createPredictionService({ repo, weatherClient, now: () => NOW });
+    const day = await service.getCrowdCalendarDay('Magic Kingdom', FUTURE);
+    expect(day.forecastIndex).toBe(2);
+    // Continuous mean = (0.74 + 1.04 + 1.04 + 1.04) / 4 = 0.965 -> displayLevel(0.965) = 5 (NOT 4).
+    expect(day.resortForecastIndex).toBe(5);
+    expect(day.resortExpectedAvgWaitMinutes).toBeGreaterThan(0);
   });
 });

@@ -14,6 +14,7 @@ import {
   crowdMultiplier,
   weatherAdjustment,
   displayLevel,
+  DISPLAY_LEVEL_SLOPE,
   nearestTrackedLeadDays,
   servedWaitWithBiasCorrection,
   WAIT_FORECAST_ACCURACY_MIN_SAMPLES_FOR_CHALLENGER,
@@ -800,9 +801,9 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
                 );
                 if (match) {
                   forecastAccuracy = {
-                    // A ratio-scale MAE times 5 is the same error in display
-                    // levels (displayLevel is round(5 x ratio)).
-                    meanAbsoluteErrorLevels: Math.round(match.mae * 5 * 10) / 10,
+                    // A ratio-scale MAE times DISPLAY_LEVEL_SLOPE is the same
+                    // error in display levels (R22.1).
+                    meanAbsoluteErrorLevels: Math.round(match.mae * DISPLAY_LEVEL_SLOPE * 10) / 10,
                     leadDays: match.lead_days,
                     sampleCount: match.sample_count,
                   };
@@ -820,34 +821,59 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
         expectedAvgWaitMinutes = Math.round(baseMins * crowdMultiplier(rawForecast, 1.0));
       }
 
-      // R6.2: per-park comparison across all 4 theme parks on this date
-      const allParks: ParkCrowdSummary[] = await Promise.all(
-        WDW_THEME_PARKS.map(async (p) => {
-          if (p === park) {
-            return {
-              park: p,
-              forecastIndex: displayLevel(rawForecast),
-              expectedAvgWaitMinutes,
-            };
-          }
-          try {
-            const pForecast = await computeCalibratedForecast(p, date);
-            const pBase = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
-            const pWait = Math.round(pBase * crowdMultiplier(pForecast, 1.0));
-            return {
-              park: p,
-              forecastIndex: displayLevel(pForecast),
-              expectedAvgWaitMinutes: pWait,
-            };
-          } catch (_err) {
-            return {
-              park: p,
-              forecastIndex: 5,
-              expectedAvgWaitMinutes: PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30,
-            };
-          }
-        }),
-      );
+      // R6.2 / R22.3: per-park comparison across all 4 theme parks on this
+      // date, plus resort-wide rollup computed from continuous ratios.
+      const parkEntries: Array<{ summary: ParkCrowdSummary; continuous: number; wait: number }> =
+        await Promise.all(
+          WDW_THEME_PARKS.map(async (p) => {
+            if (p === park) {
+              return {
+                summary: {
+                  park: p,
+                  forecastIndex: displayLevel(rawForecast),
+                  expectedAvgWaitMinutes,
+                },
+                continuous: rawForecast,
+                wait: expectedAvgWaitMinutes,
+              };
+            }
+            try {
+              const pForecast = await computeCalibratedForecast(p, date);
+              const pBase = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
+              const pWait = Math.round(pBase * crowdMultiplier(pForecast, 1.0));
+              return {
+                summary: {
+                  park: p,
+                  forecastIndex: displayLevel(pForecast),
+                  expectedAvgWaitMinutes: pWait,
+                },
+                continuous: pForecast,
+                wait: pWait,
+              };
+            } catch (_err) {
+              const fallbackWait = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
+              return {
+                summary: {
+                  park: p,
+                  forecastIndex: 5,
+                  expectedAvgWaitMinutes: fallbackWait,
+                },
+                continuous: 1.0,
+                wait: fallbackWait,
+              };
+            }
+          }),
+        );
+      const allParks: ParkCrowdSummary[] = parkEntries.map((e) => e.summary);
+      const resortContinuous =
+        parkEntries.length > 0
+          ? parkEntries.reduce((sum, e) => sum + e.continuous, 0) / parkEntries.length
+          : rawForecast;
+      const resortForecastIndex = displayLevel(resortContinuous);
+      const resortExpectedAvgWaitMinutes =
+        parkEntries.length > 0
+          ? Math.round(parkEntries.reduce((sum, e) => sum + e.wait, 0) / parkEntries.length)
+          : expectedAvgWaitMinutes;
 
       // R10.5: forecast weather for dates within the near-term horizon (~14 days)
       let weather: { tempMaxF: number; tempMinF: number; condition: string; precipProbability?: number } | undefined;
@@ -931,6 +957,8 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
         date: dateStr,
         park: park as Park,
         forecastIndex: displayLevel(rawForecast),
+        resortForecastIndex,
+        resortExpectedAvgWaitMinutes,
         ...(observedIndex != null ? { observedIndex } : {}),
         ...(isLiveTracking ? { isLiveTracking } : {}),
         ...(expectedAvgWaitMinutes != null ? { expectedAvgWaitMinutes } : {}),
@@ -1170,7 +1198,7 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
             );
             if (match) {
               forecastAccuracy = {
-                meanAbsoluteErrorLevels: Math.round(match.mae * 5 * 10) / 10,
+                meanAbsoluteErrorLevels: Math.round(match.mae * DISPLAY_LEVEL_SLOPE * 10) / 10,
                 leadDays: match.lead_days,
                 sampleCount: match.sample_count,
               };
@@ -1183,30 +1211,55 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
           expectedAvgWaitMinutes = Math.round(baseMins * crowdMultiplier(rawForecast, 1.0));
         }
 
-        const allParks: ParkCrowdSummary[] = WDW_THEME_PARKS.map((p) => {
-          if (p === park) {
-            return {
-              park: p,
-              forecastIndex: displayLevel(rawForecast),
-              expectedAvgWaitMinutes,
-            };
-          }
-          try {
-            const pForecast = forecastForParkDate(p, date);
-            const pBase = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
-            return {
-              park: p,
-              forecastIndex: displayLevel(pForecast),
-              expectedAvgWaitMinutes: Math.round(pBase * crowdMultiplier(pForecast, 1.0)),
-            };
-          } catch (_err) {
-            return {
-              park: p,
-              forecastIndex: 5,
-              expectedAvgWaitMinutes: PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30,
-            };
-          }
-        });
+        const parkEntries: Array<{ summary: ParkCrowdSummary; continuous: number; wait: number }> =
+          WDW_THEME_PARKS.map((p) => {
+            if (p === park) {
+              return {
+                summary: {
+                  park: p,
+                  forecastIndex: displayLevel(rawForecast),
+                  expectedAvgWaitMinutes,
+                },
+                continuous: rawForecast,
+                wait: expectedAvgWaitMinutes,
+              };
+            }
+            try {
+              const pForecast = forecastForParkDate(p, date);
+              const pBase = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
+              const pWait = Math.round(pBase * crowdMultiplier(pForecast, 1.0));
+              return {
+                summary: {
+                  park: p,
+                  forecastIndex: displayLevel(pForecast),
+                  expectedAvgWaitMinutes: pWait,
+                },
+                continuous: pForecast,
+                wait: pWait,
+              };
+            } catch (_err) {
+              const fallbackWait = PARK_TYPICAL_STANDBY_MINUTES[p] ?? 30;
+              return {
+                summary: {
+                  park: p,
+                  forecastIndex: 5,
+                  expectedAvgWaitMinutes: fallbackWait,
+                },
+                continuous: 1.0,
+                wait: fallbackWait,
+              };
+            }
+          });
+        const allParks: ParkCrowdSummary[] = parkEntries.map((e) => e.summary);
+        const resortContinuous =
+          parkEntries.length > 0
+            ? parkEntries.reduce((sum, e) => sum + e.continuous, 0) / parkEntries.length
+            : rawForecast;
+        const resortForecastIndex = displayLevel(resortContinuous);
+        const resortExpectedAvgWaitMinutes =
+          parkEntries.length > 0
+            ? Math.round(parkEntries.reduce((sum, e) => sum + e.wait, 0) / parkEntries.length)
+            : expectedAvgWaitMinutes;
 
         const weather = extractWeatherForDate(weatherResult, dateStr);
         const festival = tagFestival(park, dateStr, s?.ticketed_event ?? false);
@@ -1262,6 +1315,8 @@ export function createPredictionService(deps: PredictionServiceDeps): Prediction
           date: dateStr,
           park: park as Park,
           forecastIndex: displayLevel(rawForecast),
+          resortForecastIndex,
+          resortExpectedAvgWaitMinutes,
           ...(observedIndex != null ? { observedIndex } : {}),
           ...(isLiveTracking ? { isLiveTracking } : {}),
           ...(expectedAvgWaitMinutes != null ? { expectedAvgWaitMinutes } : {}),

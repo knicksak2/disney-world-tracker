@@ -503,3 +503,90 @@ describe('CrowdCalendarScreen — dark mode', () => {
   });
 });
 
+describe('CrowdCalendarScreen — resort rollup and R22.1 level bands', () => {
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mockApiRequest.mockReset();
+  });
+
+  function renderScreen() {
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <NavigationContainer>
+          <CrowdCalendarScreen />
+        </NavigationContainer>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('uses resort rollup on All tab, switches to park level on MK, and recommends the least-busy park', async () => {
+    const today = new Date().toISOString().split('T')[0]!;
+    mockApiRequest.mockResolvedValue({
+      days: [
+        {
+          date: today,
+          park: 'Magic Kingdom',
+          forecastIndex: 5,
+          resortForecastIndex: 7,
+          expectedAvgWaitMinutes: 31,
+          resortExpectedAvgWaitMinutes: 38,
+          parkHours: { openTime: '2026-08-07T09:00:00Z', closeTime: '2026-08-07T22:00:00Z' },
+          earlyEntry: false,
+          extendedEvening: false,
+          ticketedEvent: false,
+          allParks: [
+            { park: 'Magic Kingdom', forecastIndex: 5, expectedAvgWaitMinutes: 31 },
+            { park: 'EPCOT', forecastIndex: 8, expectedAvgWaitMinutes: 42 },
+            { park: 'Hollywood Studios', forecastIndex: 8, expectedAvgWaitMinutes: 48 },
+            { park: 'Animal Kingdom', forecastIndex: 4, expectedAvgWaitMinutes: 24 },
+          ],
+        },
+      ],
+    });
+
+    renderScreen();
+
+    await waitFor(() => {
+      // Resort rollup on All tab: 7/10 High, ~38 min (not MK's 5/10 ~31 min)
+      expect(screen.getByLabelText(`Crowd level 7 for ${today}`)).toBeTruthy();
+      expect(screen.getByText('High')).toBeTruthy();
+      expect(screen.getByText('Expected standby wait ~38 min')).toBeTruthy();
+      expect(screen.getByText(/Crowd level 7\/10 — head to Animal Kingdom/)).toBeTruthy();
+    });
+
+    // Switching to MK shows MK's 5/10 (Moderate under R22.1, not Below Average)
+    fireEvent.press(screen.getByText('MK'));
+    await waitFor(() => {
+      expect(screen.getByLabelText(`Crowd level 5 for ${today}`)).toBeTruthy();
+      expect(screen.getByText('Moderate')).toBeTruthy();
+      expect(screen.getByText('Expected standby wait ~31 min')).toBeTruthy();
+      expect(screen.getByText(/Crowd level 5\/10 — head to Magic Kingdom/)).toBeTruthy();
+    });
+  });
+
+  it('labels level 4 as Below Average and level 5 as Moderate', async () => {
+    const today = new Date().toISOString().split('T')[0]!;
+    mockApiRequest.mockResolvedValue({
+      days: [
+        {
+          date: today,
+          park: 'Magic Kingdom',
+          forecastIndex: 4,
+          parkHours: { openTime: '2026-08-07T09:00:00Z', closeTime: '2026-08-07T22:00:00Z' },
+          earlyEntry: false,
+          extendedEvening: false,
+          ticketedEvent: false,
+        },
+      ],
+    });
+
+    renderScreen();
+
+    await waitFor(() => {
+      expect(screen.getByText('Below Average')).toBeTruthy();
+    });
+  });
+});
+

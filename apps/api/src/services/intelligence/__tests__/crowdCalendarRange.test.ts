@@ -49,8 +49,8 @@ function makeFixtureRepo() {
   }
 
   const accuracies: ForecastAccuracyRow[] = [
-    { park: 'Magic Kingdom', lead_days: 7, mae: 0.2, bias: 0.1, sample_count: 20, model_version: 2 },
-    { park: 'Magic Kingdom', lead_days: 1, mae: 0.15, bias: 0.05, sample_count: 15, model_version: 2 },
+    { park: 'Magic Kingdom', lead_days: 7, mae: 0.2, bias: 0.1, sample_count: 20, model_version: 3 },
+    { park: 'Magic Kingdom', lead_days: 1, mae: 0.15, bias: 0.05, sample_count: 15, model_version: 3 },
     // Stale v1 tally must be ignored by bias correction
     { park: 'EPCOT', lead_days: 1, mae: 0.3, bias: 0.25, sample_count: 40, model_version: 1 },
   ];
@@ -179,6 +179,11 @@ describe('PredictionService.getCrowdCalendarRange', () => {
     const batched = await service.getCrowdCalendarRange!(PARK, FROM, TO, { includeRideSignals: true });
 
     expect(batched).toEqual(expected);
+    for (const day of batched) {
+      expect(day.resortForecastIndex).toBeGreaterThanOrEqual(1);
+      expect(day.resortForecastIndex).toBeLessThanOrEqual(10);
+      expect(day.resortExpectedAvgWaitMinutes).toBeGreaterThan(0);
+    }
   });
 
   it('fetches each batch source once and skips all ride-signal queries when includeRideSignals is false', async () => {

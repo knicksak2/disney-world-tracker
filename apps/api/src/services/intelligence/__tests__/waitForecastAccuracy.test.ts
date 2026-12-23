@@ -907,7 +907,7 @@ describe('Feature: crowd-calendar — bias tallies are gated on the crowd model 
     await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
 
     expect(state.waitForecastLogs).toHaveLength(12);
-    expect(state.waitForecastLogs.every((r) => r.model_version === 2)).toBe(true);
+    expect(state.waitForecastLogs.every((r) => r.model_version === 3)).toBe(true);
   });
 
   it('a stale raw tally writes no shadow 3A and is 3A-ineligible, so Step 4 may fire', async () => {
@@ -915,7 +915,7 @@ describe('Feature: crowd-calendar — bias tallies are gated on the crowd model 
       waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW })],
     });
     repo.getForecastAccuracies = vi.fn(async (park: string) =>
-      park === PARK ? [{ park: PARK, lead_days: 1, mae: 0.2, bias: 0.1, sample_count: 50, model_version: 2 }] : [],
+      park === PARK ? [{ park: PARK, lead_days: 1, mae: 0.2, bias: 0.1, sample_count: 50, model_version: 3 }] : [],
     );
     await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
 
@@ -927,7 +927,7 @@ describe('Feature: crowd-calendar — bias tallies are gated on the crowd model 
 
   it('the same tally at the running version still drives the shadow 3A', async () => {
     const { repo, state } = makeRepo({
-      waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW, raw_model_version: 2 })],
+      waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW, raw_model_version: 3 })],
     });
     await makeService(repo, makePrediction({ [EXP_A]: 50 })).runDailyRecompute();
 
@@ -970,7 +970,7 @@ describe('Feature: crowd-calendar — bias tallies are gated on the crowd model 
 
   it('the first current-version row restarts a stale raw tally from zero', async () => {
     const { repo, state } = makeRepo({
-      pendingLogs: [v1Log({ predicted_wait_minutes: 53, raw_predicted_wait_minutes: 53, model_version: 2 })],
+      pendingLogs: [v1Log({ predicted_wait_minutes: 53, raw_predicted_wait_minutes: 53, model_version: 3 })],
       archiveHours: [archive(52)],
       waitForecastAccuracies: [accRow({ lead_days: 1, ...STALE_RAW })],
     });
@@ -980,18 +980,18 @@ describe('Feature: crowd-calendar — bias tallies are gated on the crowd model 
     expect(acc.raw_sample_count).toBe(1);
     expect(acc.raw_bias).toBeCloseTo(1, 6); // 53 - 52, not an EMA step from 14
     expect(acc.raw_mae).toBeCloseTo(1, 6);
-    expect(acc.raw_model_version).toBe(2);
+    expect(acc.raw_model_version).toBe(3);
   });
 
   it('a brand-new accuracy row starts at the running version', async () => {
     const { repo, state } = makeRepo({
-      pendingLogs: [v1Log({ model_version: 2 })],
+      pendingLogs: [v1Log({ model_version: 3 })],
       archiveHours: [archive(52)],
     });
     await makeService(repo, makePrediction({ [EXP_A]: 40 })).runDailyRecompute();
 
     const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
-    expect(acc.raw_model_version).toBe(2);
+    expect(acc.raw_model_version).toBe(3);
     expect(acc.raw_sample_count).toBe(1);
   });
 });

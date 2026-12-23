@@ -166,7 +166,7 @@ describe('Feature: crowd-calendar — measured bias reaches the published foreca
     expect(await service.getCalibratedForecast('Magic Kingdom', TARGET)).toBe(raw);
 
     const current = makeService([
-      { park: 'Magic Kingdom', lead_days: 7, mae: 0.3, bias: 0.25, sample_count: 130, model_version: 2 },
+      { park: 'Magic Kingdom', lead_days: 7, mae: 0.3, bias: 0.25, sample_count: 130, model_version: 3 },
     ]);
     expect(await current.getCalibratedForecast('Magic Kingdom', TARGET)).toBeCloseTo(raw - 0.25, 6);
   });

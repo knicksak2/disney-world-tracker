@@ -179,16 +179,19 @@ export function clampCrowdMultiplier(ratio: number): number {
 }
 
 /**
+ * Display-scale parameters mapping the continuous crowd ratio onto 1–10 (R22.1).
+ * A typical day (`1.0`) sits at `5`, and each `±0.10` ratio step shifts one level
+ * (`0.70 → 2`, `0.80 → 3`, ..., `1.00 → 5`, ..., `1.30 → 8`, `1.50+ → 10`).
+ */
+export const DISPLAY_LEVEL_CENTER = 5;
+export const DISPLAY_LEVEL_SLOPE = 10;
+
+/**
  * Maps a continuous crowd index to a 1-10 display integer.
  * This is the ONLY place where quantization occurs.
  */
 export function displayLevel(continuousIndex: number): number {
-  // Assuming continuousIndex 1.0 = typical (middle, ~5)
-  // Let's map continuousIndex to [1, 10].
-  // E.g., if continuousIndex is 1.0, level is 5.
-  // If continuous = 2.0, level = 10.
-  // Formula: level = 5 * continuousIndex
-  const scaled = Math.round(5 * continuousIndex);
+  const scaled = Math.round(DISPLAY_LEVEL_CENTER + DISPLAY_LEVEL_SLOPE * (continuousIndex - 1.0));
   return Math.max(1, Math.min(10, scaled));
 }
 

@@ -11,6 +11,10 @@ export interface CrowdCalendarDayDTO {
   readonly park: Park;
   /** Display-scale 1-10 level, projected from the continuous ratio at render time. */
   readonly forecastIndex: number;
+  /** R22.3: display-scale 1-10 resort-wide level, projected from the continuous mean across all 4 theme parks. */
+  readonly resortForecastIndex?: number;
+  /** R22.3: rounded mean expected standby wait in minutes across all 4 theme parks. */
+  readonly resortExpectedAvgWaitMinutes?: number;
   /** Display-scale 1-10 level actually observed. Present only for finalized past dates (or current day when tracking). */
   readonly observedIndex?: number;
   /**

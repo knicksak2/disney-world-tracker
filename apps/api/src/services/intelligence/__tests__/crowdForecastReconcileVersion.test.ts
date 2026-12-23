@@ -94,7 +94,7 @@ describe('Feature: crowd-calendar — crowd reconcile is version-aware (R21.8)',
   });
 
   it('restarts a stale tally from zero on the first current-version forecast', async () => {
-    const { service, accuracyUpserts } = run([log({ model_version: 2, forecast_index: 1.15 })], [STALE]);
+    const { service, accuracyUpserts } = run([log({ model_version: 3, forecast_index: 1.15 })], [STALE]);
     await service.runDailyRecompute();
 
     expect(accuracyUpserts).toHaveLength(1);
@@ -103,26 +103,26 @@ describe('Feature: crowd-calendar — crowd reconcile is version-aware (R21.8)',
     expect(acc.sample_count).toBe(1);
     expect(acc.bias).toBeCloseTo(1.15 - OBSERVED, 6); // the new error, not an EMA step from 0.25
     expect(acc.mae).toBeCloseTo(1.15 - OBSERVED, 6);
-    expect(acc.model_version).toBe(2);
+    expect(acc.model_version).toBe(3);
   });
 
   it('EMAs a current-version tally as before', async () => {
-    const current: ForecastAccuracyRow = { ...STALE, mae: 0.1, bias: 0.02, sample_count: 10, model_version: 2 };
-    const { service, accuracyUpserts } = run([log({ model_version: 2, forecast_index: 1.15 })], [current]);
+    const current: ForecastAccuracyRow = { ...STALE, mae: 0.1, bias: 0.02, sample_count: 10, model_version: 3 };
+    const { service, accuracyUpserts } = run([log({ model_version: 3, forecast_index: 1.15 })], [current]);
     await service.runDailyRecompute();
 
     const w = 2 / (10 + 2);
     expect(accuracyUpserts[0]!.bias).toBeCloseTo(0.02 + w * (0.05 - 0.02), 6);
     expect(accuracyUpserts[0]!.sample_count).toBe(11);
-    expect(accuracyUpserts[0]!.model_version).toBe(2);
+    expect(accuracyUpserts[0]!.model_version).toBe(3);
   });
 
   it('a brand-new tally starts at the running version', async () => {
-    const { service, accuracyUpserts } = run([log({ model_version: 2, lead_days: 7, forecast_index: 1.0 })], []);
+    const { service, accuracyUpserts } = run([log({ model_version: 3, lead_days: 7, forecast_index: 1.0 })], []);
     await service.runDailyRecompute();
 
     expect(accuracyUpserts).toEqual([
-      { park: MK, lead_days: 7, mae: expect.closeTo(0.1, 6), bias: expect.closeTo(-0.1, 6), sample_count: 1, model_version: 2 },
+      { park: MK, lead_days: 7, mae: expect.closeTo(0.1, 6), bias: expect.closeTo(-0.1, 6), sample_count: 1, model_version: 3 },
     ]);
   });
 
@@ -132,6 +132,6 @@ describe('Feature: crowd-calendar — crowd reconcile is version-aware (R21.8)',
 
     const captured = logUpserts.filter((l) => l.observed_index == null);
     expect(captured.length).toBe(4 * 5); // 4 parks x leads 1/3/7/14/30
-    expect(captured.every((l) => l.model_version === 2)).toBe(true);
+    expect(captured.every((l) => l.model_version === 3)).toBe(true);
   });
 });

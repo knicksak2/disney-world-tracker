@@ -375,6 +375,22 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     - Requirement 21 and the R2.5 / R7.4 / R20.6 notes, Properties 28-30, the migration 0083 section, the Configuration & Constants bullet, the Forecast Model paragraph, the Testing Strategy entries, this task and waves 37-40; `docs/features.md` Crowd Calendar and Wait forecasting rows and snapshot line. No README, `.env.example` or `render.yaml` change (no env var, script or endpoint added).
     - _Requirements: 21.9_
 
+- [x] 26. Calibrated display scale, holiday priors, resort rollup, and normalized seed history (R22, Properties 31–33)
+  - [x] 26.1 Shared DTO & schema: add optional `resortForecastIndex` and `resortExpectedAvgWaitMinutes` to `CrowdCalendarDayDTO` and `crowdCalendarDaySchema`, with valid/invalid schema tests.
+    - _Requirements: 22.3_
+  - [x] 26.2 Pure math: export `DISPLAY_LEVEL_CENTER = 5` and `DISPLAY_LEVEL_SLOPE = 10` in `waitMath.ts` and update `displayLevel`; expand rule-computed floating/fixed holiday windows in `seasonalPrior.ts`; bump `CROWD_FORECAST_MODEL_VERSION` to `3` in `crowdFactorInputs.ts`.
+    - _Requirements: 22.1, 22.2, 22.5_
+  - [x] 26.3 Prediction service: scale `forecastAccuracy.meanAbsoluteErrorLevels` by `DISPLAY_LEVEL_SLOPE` and populate `resortForecastIndex` (from continuous 4-park mean) and `resortExpectedAvgWaitMinutes` in both `getCrowdCalendarDay` and `getCrowdCalendarRange`.
+    - _Requirements: 22.1, 22.3_
+  - [x] 26.4 Repo & seed normalization: dedupe and bind `toDateKey(date)` in `IntelligenceRepo.upsertParkCrowdIndices`; add `SEED_BASELINE_MIN_DAYS = 30`, `normalizeSeedLevel`, and two-pass per-park mean normalization in `seedCrowdIndexLogic.ts`.
+    - _Requirements: 22.4_
+  - [x] 26.5 Mobile UI: update `CrowdCalendarScreen.tsx` to use five 2-level bands (`1–2` Quiet, `3–4` Below Average, `5–6` Moderate, `7–8` High, `9–10` Peak), render resort rollup values when `All` is selected, recommend the least-busy park in the Best Day banner, and stop highlighting MK when `All` is selected.
+    - _Requirements: 22.1, 22.3_
+  - [x] 26.6 Tests: add Property 31 (`intelligenceMath.prop.test.ts`), Property 32 (`seasonalPrior.test.ts`), Property 33 / seed & date-key tests (`seedCrowdIndex.test.ts`), resort rollup & parity assertions (`crowdCalendarAccuracySurface.test.ts`, `crowdCalendarRange.test.ts`), mobile rollup/band tests (`CrowdCalendarScreen.test.tsx`), and update version/display expectations across affected suites.
+    - _Requirements: 22.1, 22.2, 22.3, 22.4, 22.5_
+  - [x] 26.7 Re-seed `park_crowd_index` (`source = 'seed'` only) in Neon (`.env.dev`), confirm `source = 'observed'` count is unchanged and Feb 2027 reflects Presidents' Day week at 7–8/10, then run `npm run verify`.
+    - _Requirements: 22.4, 22.5_
+
 ## Task Dependency Graph
 
 ```json
@@ -420,7 +436,8 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     { "id": 37, "tasks": ["25.1", "25.2", "25.5"] },
     { "id": 38, "tasks": ["25.3", "25.6"] },
     { "id": 39, "tasks": ["25.4", "25.7"] },
-    { "id": 40, "tasks": ["25.8"] }
+    { "id": 40, "tasks": ["25.8"] },
+    { "id": 41, "tasks": ["26.1", "26.2", "26.3", "26.4", "26.5", "26.6", "26.7"] }
   ]
 }
 ```
