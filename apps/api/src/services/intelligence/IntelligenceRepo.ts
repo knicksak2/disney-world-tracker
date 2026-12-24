@@ -58,6 +58,14 @@ export interface WaitForecastLogRow {
    * (fakes): counts as current.
    */
   model_version?: number;
+  /**
+   * R23.5: the recent-average event-adjusted shadow challenger, frozen at
+   * insert. Separate from `challenger_wait_minutes` (Step 3A / Step 4). Never
+   * served. NULL/omitted: no value.
+   */
+  recent_avg_wait_minutes?: number | null;
+  /** R23.6: `recent_avg_wait_minutes - observed`; NULL when there was no value. */
+  recent_avg_error?: number | null;
 }
 
 export interface WaitForecastAccuracyRow {
@@ -85,6 +93,13 @@ export interface WaitForecastAccuracyRow {
    * current-version sample. Missing (fakes): counts as current.
    */
   raw_model_version?: number;
+  /**
+   * R23.6: the recent-average challenger's own tally, scored from
+   * `recent_avg_error`. Not model-version gated. Missing (fakes): null/0.
+   */
+  recent_avg_mae?: number | null;
+  recent_avg_bias?: number | null;
+  recent_avg_sample_count?: number;
 }
 
 export interface RideShapeRow {
@@ -764,6 +779,8 @@ export class IntelligenceRepo {
    * R20.4: `raw_predicted_wait_minutes` is frozen WITH `predicted_wait_minutes`
    * (inserted once, absent from the UPDATE clause), so the raw model output a
    * served corrected value came from can never be rewritten by a later run.
+   *
+   * R23.5: `recent_avg_wait_minutes` is frozen the same way (INSERT-only).
    */
   async upsertWaitForecastLogs(rows: WaitForecastLogRow[]): Promise<void> {
     if (rows.length === 0) return;
@@ -774,13 +791,13 @@ export class IntelligenceRepo {
     await this.pool.query(
       `INSERT INTO wait_forecast_log (
          experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes,
-         raw_predicted_wait_minutes, model_version
+         raw_predicted_wait_minutes, model_version, recent_avg_wait_minutes
        )
        SELECT * FROM unnest(
          $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::timestamptz[], $7::real[], $8::real[],
-         $9::int[]
+         $9::int[], $10::real[]
        ) AS t(experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at, challenger_wait_minutes,
-              raw_predicted_wait_minutes, model_version)
+              raw_predicted_wait_minutes, model_version, recent_avg_wait_minutes)
        ON CONFLICT (experience_id, date, hour, lead_days) DO UPDATE SET
          challenger_wait_minutes = EXCLUDED.challenger_wait_minutes
        WHERE wait_forecast_log.challenger_wait_minutes IS NULL
@@ -796,6 +813,7 @@ export class IntelligenceRepo {
         deduped.map(r => r.challenger_wait_minutes ?? null),
         deduped.map(r => r.raw_predicted_wait_minutes ?? null),
         deduped.map(r => r.model_version ?? CROWD_FORECAST_MODEL_VERSION),
+        deduped.map(r => r.recent_avg_wait_minutes ?? null),
       ],
     );
   }
@@ -805,7 +823,8 @@ export class IntelligenceRepo {
     const res = await this.pool.query(
       `SELECT experience_id, date, hour, lead_days, predicted_wait_minutes, forecasted_at,
               challenger_wait_minutes, observed_wait_minutes, error, challenger_error,
-              raw_predicted_wait_minutes, raw_error, model_version
+              raw_predicted_wait_minutes, raw_error, model_version,
+              recent_avg_wait_minutes, recent_avg_error
        FROM wait_forecast_log
        WHERE observed_wait_minutes IS NULL AND date <= $1`,
       [toDateKey(beforeDate)],
@@ -828,6 +847,8 @@ export class IntelligenceRepo {
       challenger_error: number | null;
       /** R20.5: error of the uncorrected model on the same observed value. */
       raw_error: number;
+      /** R23.6: error of the recent-average challenger; omitted or null when it had no value. */
+      recent_avg_error?: number | null;
     }>,
   ): Promise<void> {
     if (rows.length === 0) return;
@@ -840,10 +861,12 @@ export class IntelligenceRepo {
          observed_wait_minutes = t.observed_wait_minutes,
          error = t.error,
          challenger_error = t.challenger_error,
-         raw_error = t.raw_error
+         raw_error = t.raw_error,
+         recent_avg_error = t.recent_avg_error
        FROM unnest(
-         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::real[], $7::real[], $8::real[]
-       ) AS t(experience_id, date, hour, lead_days, observed_wait_minutes, error, challenger_error, raw_error)
+         $1::uuid[], $2::date[], $3::int[], $4::int[], $5::real[], $6::real[], $7::real[], $8::real[], $9::real[]
+       ) AS t(experience_id, date, hour, lead_days, observed_wait_minutes, error, challenger_error, raw_error,
+              recent_avg_error)
        WHERE w.experience_id = t.experience_id
          AND w.date = t.date
          AND w.hour = t.hour
@@ -857,6 +880,7 @@ export class IntelligenceRepo {
         deduped.map(r => r.error),
         deduped.map(r => r.challenger_error ?? null),
         deduped.map(r => r.raw_error),
+        deduped.map(r => r.recent_avg_error ?? null),
       ],
     );
   }
@@ -877,14 +901,16 @@ export class IntelligenceRepo {
       `INSERT INTO wait_forecast_accuracy (
          experience_id, lead_days, mae, bias, sample_count,
          challenger_mae, challenger_bias, challenger_sample_count,
-         raw_mae, raw_bias, raw_sample_count, raw_model_version
+         raw_mae, raw_bias, raw_sample_count, raw_model_version,
+         recent_avg_mae, recent_avg_bias, recent_avg_sample_count
        )
        SELECT * FROM unnest(
          $1::uuid[], $2::int[], $3::real[], $4::real[], $5::int[], $6::real[], $7::real[], $8::int[],
-         $9::real[], $10::real[], $11::int[], $12::int[]
+         $9::real[], $10::real[], $11::int[], $12::int[], $13::real[], $14::real[], $15::int[]
        ) AS t(experience_id, lead_days, mae, bias, sample_count,
               challenger_mae, challenger_bias, challenger_sample_count,
-              raw_mae, raw_bias, raw_sample_count, raw_model_version)
+              raw_mae, raw_bias, raw_sample_count, raw_model_version,
+              recent_avg_mae, recent_avg_bias, recent_avg_sample_count)
        ON CONFLICT (experience_id, lead_days) DO UPDATE SET
          mae = EXCLUDED.mae,
          bias = EXCLUDED.bias,
@@ -895,7 +921,10 @@ export class IntelligenceRepo {
          raw_mae = EXCLUDED.raw_mae,
          raw_bias = EXCLUDED.raw_bias,
          raw_sample_count = EXCLUDED.raw_sample_count,
-         raw_model_version = EXCLUDED.raw_model_version`,
+         raw_model_version = EXCLUDED.raw_model_version,
+         recent_avg_mae = EXCLUDED.recent_avg_mae,
+         recent_avg_bias = EXCLUDED.recent_avg_bias,
+         recent_avg_sample_count = EXCLUDED.recent_avg_sample_count`,
       [
         deduped.map(r => r.experience_id),
         deduped.map(r => r.lead_days),
@@ -909,6 +938,9 @@ export class IntelligenceRepo {
         deduped.map(r => r.raw_bias ?? null),
         deduped.map(r => r.raw_sample_count ?? 0),
         deduped.map(r => r.raw_model_version ?? CROWD_FORECAST_MODEL_VERSION),
+        deduped.map(r => r.recent_avg_mae ?? null),
+        deduped.map(r => r.recent_avg_bias ?? null),
+        deduped.map(r => r.recent_avg_sample_count ?? 0),
       ],
     );
   }
@@ -994,6 +1026,29 @@ export class IntelligenceRepo {
        FROM wait_archive
        WHERE experience_id = ANY($1::uuid[]) AND date >= $2 AND date <= $3`,
       [experienceIds, from, to],
+    );
+    return res.rows;
+  }
+
+  /**
+   * R23.1: archived hourly means feeding the recent-average shadow challenger,
+   * for an inclusive ET date-key range and a set of hours. Dates come back as
+   * 'YYYY-MM-DD' strings (formatted server-side), so no JS timezone shift.
+   */
+  async getRecentWaitArchive(
+    experienceIds: string[],
+    fromDateKey: string,
+    throughDateKey: string,
+    hours: readonly number[],
+  ): Promise<Array<{ experience_id: string; date: string; hour: number; avg_wait_minutes: number }>> {
+    if (experienceIds.length === 0) return [];
+    const res = await this.pool.query(
+      `SELECT experience_id, to_char(date, 'YYYY-MM-DD') AS date, hour, avg_wait_minutes
+       FROM wait_archive
+       WHERE experience_id = ANY($1::uuid[])
+         AND date >= $2::date AND date <= $3::date
+         AND hour = ANY($4::int[])`,
+      [experienceIds, fromDateKey, throughDateKey, [...hours]],
     );
     return res.rows;
   }

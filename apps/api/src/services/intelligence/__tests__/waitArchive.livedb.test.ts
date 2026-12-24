@@ -688,6 +688,184 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
     expect(lead3!.raw_model_version).toBe(3);
   });
 
+  // Feature: crowd-calendar, Property 35 (R23.5): the recent-average challenger
+  // lives in its own columns and is frozen at insert like the raw value.
+  describe('recent-average challenger columns (R23)', () => {
+    async function recentRows() {
+      const res = await testPool.query(
+        `SELECT lead_days, predicted_wait_minutes, challenger_wait_minutes, raw_predicted_wait_minutes,
+                recent_avg_wait_minutes, recent_avg_error, observed_wait_minutes, error, challenger_error, raw_error
+         FROM wait_forecast_log WHERE experience_id = $1 ORDER BY lead_days, hour`,
+        [expId],
+      );
+      return res.rows;
+    }
+
+    it('stores recent_avg_wait_minutes and does NOT overwrite it on a repeat capture', async () => {
+      await repo.upsertWaitForecastLogs([
+        log({ predicted_wait_minutes: 44, raw_predicted_wait_minutes: 50, recent_avg_wait_minutes: 47.25 }),
+      ]);
+      // A same-day re-run with a different recent value, and a challenger derived
+      // from the same served value (which IS allowed to attach, R18.5).
+      await repo.upsertWaitForecastLogs([
+        log({
+          predicted_wait_minutes: 44,
+          raw_predicted_wait_minutes: 61,
+          challenger_wait_minutes: 40,
+          recent_avg_wait_minutes: 90,
+        }),
+      ]);
+      // A later run with no recent value must not clear it either.
+      await repo.upsertWaitForecastLogs([log({ predicted_wait_minutes: 44, recent_avg_wait_minutes: null })]);
+
+      const r = await recentRows();
+      expect(r).toHaveLength(1);
+      expect(r[0]!.recent_avg_wait_minutes).toBeCloseTo(47.25, 4);
+      expect(r[0]!.recent_avg_error).toBeNull();
+      // Existing frozen/attach semantics are unchanged.
+      expect(r[0]!.predicted_wait_minutes).toBeCloseTo(44, 4);
+      expect(r[0]!.raw_predicted_wait_minutes).toBeCloseTo(50, 4);
+      expect(r[0]!.challenger_wait_minutes).toBeCloseTo(40, 4);
+    });
+
+    it('writes NULL when a capture supplies no recent value', async () => {
+      await repo.upsertWaitForecastLogs([log()]);
+      const r = await recentRows();
+      expect(r[0]!.recent_avg_wait_minutes).toBeNull();
+    });
+
+    it('reconciliation writes recent_avg_error and leaves every frozen column intact', async () => {
+      await repo.upsertWaitForecastLogs([
+        log({
+          predicted_wait_minutes: 44,
+          raw_predicted_wait_minutes: 50,
+          challenger_wait_minutes: 41,
+          recent_avg_wait_minutes: 35.5,
+        }),
+      ]);
+
+      await repo.updateWaitForecastReconciliation([
+        {
+          experience_id: expId,
+          date: TARGET,
+          hour: 13,
+          lead_days: 7,
+          observed_wait_minutes: 38,
+          error: 6,
+          challenger_error: 3,
+          raw_error: 12,
+          recent_avg_error: -2.5,
+        },
+      ]);
+
+      const r = await recentRows();
+      expect(r[0]!.recent_avg_error).toBeCloseTo(-2.5, 4);
+      expect(r[0]!.recent_avg_wait_minutes).toBeCloseTo(35.5, 4);
+      expect(r[0]!.predicted_wait_minutes).toBeCloseTo(44, 4);
+      expect(r[0]!.raw_predicted_wait_minutes).toBeCloseTo(50, 4);
+      expect(r[0]!.challenger_wait_minutes).toBeCloseTo(41, 4);
+      expect(r[0]!.error).toBeCloseTo(6, 4);
+      expect(r[0]!.challenger_error).toBeCloseTo(3, 4);
+      expect(r[0]!.raw_error).toBeCloseTo(12, 4);
+    });
+
+    it('reconciliation without a recent error leaves recent_avg_error NULL', async () => {
+      await repo.upsertWaitForecastLogs([log()]);
+      await repo.updateWaitForecastReconciliation([
+        {
+          experience_id: expId,
+          date: TARGET,
+          hour: 13,
+          lead_days: 7,
+          observed_wait_minutes: 38,
+          error: 14,
+          challenger_error: null,
+          raw_error: 14,
+        },
+      ]);
+      const r = await recentRows();
+      expect(r[0]!.observed_wait_minutes).toBeCloseTo(38, 4);
+      expect(r[0]!.recent_avg_error).toBeNull();
+    });
+
+    it('getWaitForecastLogsToReconcile returns the recent-average value and error', async () => {
+      await repo.upsertWaitForecastLogs([log({ recent_avg_wait_minutes: 47.25 })]);
+      const pending = await repo.getWaitForecastLogsToReconcile(TARGET);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]!.recent_avg_wait_minutes).toBeCloseTo(47.25, 4);
+      expect(pending[0]!.recent_avg_error).toBeNull();
+    });
+
+    it('round-trips the recent-average tally and updates it on conflict without touching other tallies', async () => {
+      const base = {
+        experience_id: expId,
+        lead_days: 1,
+        mae: 8.25,
+        bias: -1.5,
+        sample_count: 40,
+        challenger_mae: 6.5,
+        challenger_bias: 0.25,
+        challenger_sample_count: 12,
+        raw_mae: 9.5,
+        raw_bias: 4.25,
+        raw_sample_count: 40,
+      };
+      // Omitted: null / null / 0.
+      await repo.upsertWaitForecastAccuracies([base]);
+      const fresh = (await repo.getWaitForecastAccuracies([expId]))[0]!;
+      expect(fresh.recent_avg_mae).toBeNull();
+      expect(fresh.recent_avg_bias).toBeNull();
+      expect(fresh.recent_avg_sample_count).toBe(0);
+
+      await repo.upsertWaitForecastAccuracies([
+        { ...base, recent_avg_mae: 7.75, recent_avg_bias: -0.5, recent_avg_sample_count: 33 },
+      ]);
+      const after = (await repo.getWaitForecastAccuracies([expId]))[0]!;
+      expect(after.recent_avg_mae).toBeCloseTo(7.75, 4);
+      expect(after.recent_avg_bias).toBeCloseTo(-0.5, 4);
+      expect(after.recent_avg_sample_count).toBe(33);
+      expect(after.mae).toBeCloseTo(8.25, 4);
+      expect(after.challenger_mae).toBeCloseTo(6.5, 4);
+      expect(after.challenger_sample_count).toBe(12);
+      expect(after.raw_bias).toBeCloseTo(4.25, 4);
+      expect(after.raw_sample_count).toBe(40);
+    });
+
+    it('getRecentWaitArchive filters by id, inclusive date bounds and hour, returning YYYY-MM-DD strings', async () => {
+      const seed = async (id: string, date: string, hour: number, avg: number) => {
+        await testPool.query(
+          `INSERT INTO wait_archive (experience_id, date, hour, avg_wait_minutes, sample_count, min_wait_minutes, max_wait_minutes)
+           VALUES ($1, $2, $3, $4, 6, $4, $4)`,
+          [id, date, hour, avg],
+        );
+      };
+      await seed(expId, '2026-10-29', 13, 41); // before the window
+      await seed(expId, '2026-10-30', 13, 42); // from bound (inclusive)
+      await seed(expId, '2026-11-12', 13, 55);
+      await seed(expId, '2026-11-12', 14, 99); // hour not requested
+      await seed(expId, '2026-12-24', 19, 63); // through bound (inclusive)
+      await seed(expId, '2026-12-25', 13, 70); // after the window
+      await seed(otherId, '2026-11-12', 13, 12); // id not requested
+
+      const result = await repo.getRecentWaitArchive(
+        [expId],
+        '2026-10-30',
+        '2026-12-24',
+        [10, 13, 16, 19],
+      );
+      const sorted = [...result].sort((a, b) => a.date.localeCompare(b.date));
+      expect(sorted.map((r) => [r.experience_id, r.date, r.hour])).toEqual([
+        [expId, '2026-10-30', 13],
+        [expId, '2026-11-12', 13],
+        [expId, '2026-12-24', 19],
+      ]);
+      expect(sorted.map((r) => r.avg_wait_minutes)).toEqual([42, 55, 63]);
+      for (const r of result) expect(r.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+      expect(await repo.getRecentWaitArchive([], '2026-10-30', '2026-12-24', [13])).toEqual([]);
+    });
+  });
+
   describe('getTopExperiencesByBaseline (R18.2)', () => {
     async function seedShape(id: string, baseline: number | null, hour = 14) {
       await testPool.query(

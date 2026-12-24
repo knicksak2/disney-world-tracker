@@ -16,6 +16,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDerivedStatsService } from '../derivedStatsService.js';
 import type { PredictionService } from '../predictionService.js';
+import { RECENT_AVG_APPLY_EVENT_LIFT } from '../recentAverageChallenger.js';
+import { seasonalEventKey } from '../seasonalPrior.js';
 
 const NOW = new Date('2026-08-26T12:00:00Z');
 const PARK = 'Magic Kingdom';
@@ -34,6 +36,10 @@ interface RepoState {
   pendingLogs: any[];
   topExperiences: any[];
   prunedBefore: Date | null;
+  /** R23: wait_archive rows `{ experience_id, date: 'YYYY-MM-DD', hour, avg_wait_minutes }`. */
+  recentArchive: any[];
+  /** R23: park_crowd_index rows `{ park, date: Date, crowd_index, source }`. */
+  crowdIndices: any[];
 }
 
 function makeRepo(overrides: Partial<RepoState> = {}) {
@@ -45,6 +51,8 @@ function makeRepo(overrides: Partial<RepoState> = {}) {
     pendingLogs: [],
     topExperiences: [{ experience_id: EXP_A, park: PARK, peak_baseline: 60 }],
     prunedBefore: null,
+    recentArchive: [],
+    crowdIndices: [],
     ...overrides,
   };
 
@@ -86,6 +94,17 @@ function makeRepo(overrides: Partial<RepoState> = {}) {
     pruneWaitForecastLog: vi.fn(async (before: Date) => {
       state.prunedBefore = before;
     }),
+
+    // R23 surface: filters exactly as the real SQL does (ids, inclusive date keys, hours / parks).
+    getRecentWaitArchive: vi.fn(
+      async (ids: string[], fromKey: string, throughKey: string, hours: readonly number[]) =>
+        state.recentArchive.filter(
+          (r) => ids.includes(r.experience_id) && r.date >= fromKey && r.date <= throughKey && hours.includes(r.hour),
+        ),
+    ),
+    getParkCrowdIndicesForParksAndMonths: vi.fn(async (parks: string[]) =>
+      state.crowdIndices.filter((r) => parks.includes(r.park)),
+    ),
   } as any;
 
   return { repo, state };
@@ -1004,5 +1023,367 @@ describe('Feature: crowd-calendar — pruneWaitForecastLog keeps the log bounded
     expect(state.prunedBefore).not.toBeNull();
     const expected = new Date(NOW.getTime() - 180 * 86400000);
     expect(state.prunedBefore!.getTime()).toBe(expected.getTime());
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R23: recent-average event-adjusted shadow challenger.
+// Feature: crowd-calendar, Property 36: the recent-average challenger is frozen,
+// scored in its own tally, and never changes served values or existing challengers.
+// ---------------------------------------------------------------------------
+
+/** Monday 2026-11-23, noon ET: leads 1/3/7 target Tue Nov 24, Thu Nov 26 (Thanksgiving), Mon Nov 30. */
+const NOW_R23 = new Date('2026-11-23T17:00:00Z');
+const EXP_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const EXP_D = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const FOUR_PARKS = [
+  { experience_id: EXP_A, park: 'Magic Kingdom', peak_baseline: 80 },
+  { experience_id: EXP_B, park: 'EPCOT', peak_baseline: 70 },
+  { experience_id: EXP_C, park: 'Hollywood Studios', peak_baseline: 65 },
+  { experience_id: EXP_D, park: 'Animal Kingdom', peak_baseline: 60 },
+];
+const BASE_BY_EXP: Record<string, number> = { [EXP_A]: 30, [EXP_B]: 40, [EXP_C]: 50, [EXP_D]: 60 };
+
+const DAY = 86_400_000;
+const keyOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const msOf = (key: string) => Date.parse(`${key}T00:00:00Z`);
+const weekday = (key: string) => new Date(msOf(key)).getUTCDay();
+
+/**
+ * Every day 2026-09-01..2026-11-23 (inclusive of today, which the read must exclude),
+ * every sampled hour: value = base(ride) + hour + 2 * weekday. Same-weekday means are
+ * therefore exactly base + hour + 2 * weekday(target), so a value proves the row read
+ * its own ride, its own hour, and the target's weekday.
+ */
+function weekdayArchive(): any[] {
+  const out: any[] = [];
+  for (let ms = msOf('2026-09-01'); ms <= msOf('2026-11-23'); ms += DAY) {
+    const date = keyOf(ms);
+    for (const exp of Object.keys(BASE_BY_EXP)) {
+      for (const hour of HOURS) {
+        out.push({ experience_id: exp, date, hour, avg_wait_minutes: BASE_BY_EXP[exp]! + hour + 2 * weekday(date) });
+      }
+    }
+  }
+  return out;
+}
+
+/** Seed `park_crowd_index` rows where every Thanksgiving-window day sits at 1.2x its ordinary neighbours (1.0). */
+function thanksgivingSeed(park: string): any[] {
+  const out: any[] = [];
+  for (let ms = msOf('2024-09-01'); ms <= msOf('2025-12-31'); ms += DAY) {
+    const date = keyOf(ms);
+    out.push({
+      park,
+      date: new Date(`${date}T00:00:00Z`),
+      crowd_index: seasonalEventKey(date) === 'thanksgiving' ? 1.2 : 1.0,
+      daily_avg_wait: 30,
+      sample_count: 100,
+      source: 'seed',
+    });
+  }
+  return out;
+}
+
+function makeR23Service(repo: any, prediction: PredictionService) {
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  const service = createDerivedStatsService({ repo, predictionService: prediction, logger, now: () => NOW_R23 });
+  return { service, logger };
+}
+
+const targetKey = (row: any) => new Date(row.date).toISOString().split('T')[0]!;
+
+describe('Feature: crowd-calendar — R23 recent-average challenger capture (shadow, all four parks)', () => {
+  it('(a) writes the hand-computed same-weekday mean on every row at all four parks', async () => {
+    const { repo, state } = makeRepo({ topExperiences: FOUR_PARKS, recentArchive: weekdayArchive() });
+    const prediction = makePrediction({ [EXP_A]: 50, [EXP_B]: 40, [EXP_C]: 45, [EXP_D]: 35 });
+    await makeR23Service(repo, prediction).service.runDailyRecompute();
+
+    // 4 rides x 3 leads x 4 hours.
+    expect(state.waitForecastLogs).toHaveLength(48);
+    expect(new Set(state.waitForecastLogs.map((r) => r.experience_id))).toEqual(new Set(Object.keys(BASE_BY_EXP)));
+    for (const row of state.waitForecastLogs) {
+      const expected = BASE_BY_EXP[row.experience_id]! + row.hour + 2 * weekday(targetKey(row));
+      expect(row.recent_avg_wait_minutes).toBeCloseTo(expected, 6);
+    }
+    // Spot-check one by hand: EPCOT, Thu Nov 26, 13:00 -> 40 + 13 + 2*4 = 61.
+    const epcot = state.waitForecastLogs.find(
+      (r) => r.experience_id === EXP_B && r.lead_days === 3 && r.hour === 13,
+    );
+    expect(targetKey(epcot)).toBe('2026-11-26');
+    expect(epcot.recent_avg_wait_minutes).toBeCloseTo(61, 6);
+  });
+
+  it('(b) served, raw, shared challenger and model_version are identical with and without the R23 inputs', async () => {
+    const setup = () => {
+      const made = makeRepo({
+        topExperiences: FOUR_PARKS,
+        recentArchive: weekdayArchive(),
+        crowdIndices: [...thanksgivingSeed('Magic Kingdom'), ...thanksgivingSeed('Hollywood Studios')],
+        waitForecastAccuracies: [
+          // EPCOT: shadow 3A eligible (40 - raw_bias 5 = 35).
+          accRow({ experience_id: EXP_B, lead_days: 1, raw_bias: 5, raw_sample_count: 30, raw_model_version: 3 }),
+          // HS: 3A eligible AND served (corrected below), so no shadow 3A.
+          accRow({ experience_id: EXP_C, lead_days: 1, raw_bias: 6, raw_sample_count: 30, raw_model_version: 3 }),
+        ],
+      });
+      // MK: Step 4 fires (50 * 0.9 = 45) where 3A is not eligible.
+      made.repo.getForecastAccuracies = vi.fn(async (park: string) =>
+        park === 'Magic Kingdom'
+          ? [{ park, lead_days: 1, mae: 0.2, bias: 0.1, sample_count: 50, model_version: 3 }]
+          : [],
+      );
+      return made;
+    };
+    const prediction = () =>
+      makePredictionWithRaw(
+        { [EXP_A]: 50, [EXP_B]: 40, [EXP_C]: 44, [EXP_D]: 35 },
+        { [EXP_A]: 50, [EXP_B]: 40, [EXP_C]: 50, [EXP_D]: 35 },
+        [EXP_C],
+      );
+
+    const withR23 = setup();
+    await makeR23Service(withR23.repo, prediction()).service.runDailyRecompute();
+    const withoutR23 = setup();
+    delete withoutR23.repo.getRecentWaitArchive;
+    delete withoutR23.repo.getParkCrowdIndicesForParksAndMonths;
+    await makeR23Service(withoutR23.repo, prediction()).service.runDailyRecompute();
+
+    const project = (rows: any[]) =>
+      rows.map((r) => ({
+        experience_id: r.experience_id,
+        date: targetKey(r),
+        hour: r.hour,
+        lead_days: r.lead_days,
+        predicted_wait_minutes: r.predicted_wait_minutes,
+        raw_predicted_wait_minutes: r.raw_predicted_wait_minutes,
+        challenger_wait_minutes: r.challenger_wait_minutes,
+        model_version: r.model_version,
+      }));
+    expect(withR23.state.waitForecastLogs).toHaveLength(48);
+    expect(project(withR23.state.waitForecastLogs)).toEqual(project(withoutR23.state.waitForecastLogs));
+
+    // Non-vacuity: the fixtures really exercise every existing branch and the new one.
+    const lead1 = (exp: string) =>
+      withR23.state.waitForecastLogs.filter((r) => r.experience_id === exp && r.lead_days === 1);
+    expect(lead1(EXP_B).every((r) => r.challenger_wait_minutes === 35)).toBe(true); // 3A shadow
+    expect(lead1(EXP_A).every((r) => r.challenger_wait_minutes === 45)).toBe(true); // Step 4
+    expect(lead1(EXP_C).every((r) => r.predicted_wait_minutes === 44 && r.raw_predicted_wait_minutes === 50)).toBe(true);
+    expect(lead1(EXP_C).every((r) => r.challenger_wait_minutes === null)).toBe(true); // 3A served
+    expect(withR23.state.waitForecastLogs.every((r) => typeof r.recent_avg_wait_minutes === 'number')).toBe(true);
+    expect(withoutR23.state.waitForecastLogs.every((r) => r.recent_avg_wait_minutes === null)).toBe(true);
+  });
+
+  it('(c) a failed archive read writes NULL challenger values, logs a warning, and changes nothing else', async () => {
+    const ok = makeRepo({ topExperiences: FOUR_PARKS, recentArchive: weekdayArchive() });
+    await makeR23Service(ok.repo, makePrediction({ [EXP_A]: 50, [EXP_B]: 40, [EXP_C]: 45, [EXP_D]: 35 }))
+      .service.runDailyRecompute();
+
+    const failing = makeRepo({ topExperiences: FOUR_PARKS, recentArchive: weekdayArchive() });
+    failing.repo.getRecentWaitArchive = vi.fn(async () => {
+      throw new Error('statement timeout');
+    });
+    const { service, logger } = makeR23Service(
+      failing.repo,
+      makePrediction({ [EXP_A]: 50, [EXP_B]: 40, [EXP_C]: 45, [EXP_D]: 35 }),
+    );
+    await service.runDailyRecompute();
+
+    expect(failing.state.waitForecastLogs).toHaveLength(48);
+    expect(failing.state.waitForecastLogs.every((r) => r.recent_avg_wait_minutes === null)).toBe(true);
+    const strip = (rows: any[]) => rows.map(({ recent_avg_wait_minutes: _omit, ...rest }) => rest);
+    expect(strip(failing.state.waitForecastLogs)).toEqual(strip(ok.state.waitForecastLogs));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      expect.stringContaining('R23'),
+    );
+  });
+
+  it('(c) a failed crowd-index read also writes NULL and keeps the capture', async () => {
+    const { repo, state } = makeRepo({ topExperiences: FOUR_PARKS, recentArchive: weekdayArchive() });
+    repo.getParkCrowdIndicesForParksAndMonths = vi.fn(async () => {
+      throw new Error('connection reset');
+    });
+    const { service, logger } = makeR23Service(
+      repo,
+      makePrediction({ [EXP_A]: 50, [EXP_B]: 40, [EXP_C]: 45, [EXP_D]: 35 }),
+    );
+    await service.runDailyRecompute();
+
+    expect(state.waitForecastLogs).toHaveLength(48);
+    if (RECENT_AVG_APPLY_EVENT_LIFT) {
+      expect(state.waitForecastLogs.every((r) => r.recent_avg_wait_minutes === null)).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('R23'));
+    } else {
+      expect(repo.getParkCrowdIndicesForParksAndMonths).not.toHaveBeenCalled();
+    }
+  });
+
+  it('(d) fewer than 3 same-weekday archive days gives NULL; exactly 3 gives the mean', async () => {
+    // Tuesday target (lead 1, Nov 24). Hour 13 has 2 Tuesdays; hour 16 has 3.
+    const recentArchive = [
+      { experience_id: EXP_A, date: '2026-11-17', hour: 13, avg_wait_minutes: 50 },
+      { experience_id: EXP_A, date: '2026-11-10', hour: 13, avg_wait_minutes: 40 },
+      { experience_id: EXP_A, date: '2026-11-17', hour: 16, avg_wait_minutes: 50 },
+      { experience_id: EXP_A, date: '2026-11-10', hour: 16, avg_wait_minutes: 40 },
+      { experience_id: EXP_A, date: '2026-11-03', hour: 16, avg_wait_minutes: 33 },
+    ];
+    const { repo, state } = makeRepo({ recentArchive });
+    await makeR23Service(repo, makePrediction({ [EXP_A]: 50 })).service.runDailyRecompute();
+
+    const lead1 = (hour: number) => state.waitForecastLogs.find((r) => r.lead_days === 1 && r.hour === hour);
+    expect(lead1(13).recent_avg_wait_minutes).toBeNull();
+    expect(lead1(16).recent_avg_wait_minutes).toBeCloseTo((50 + 40 + 33) / 3, 6);
+    // Hours with no history at all are NULL too; the served row is still written.
+    expect(lead1(10).recent_avg_wait_minutes).toBeNull();
+    expect(lead1(10).predicted_wait_minutes).toBe(50);
+  });
+
+  it('(e) applies the learned park lift on a Thanksgiving target (lift on), else the plain mean', async () => {
+    // Eight Thursdays Oct 1..Nov 19 at 13:00 (all ordinary days): plain mean 392 / 8 = 49.
+    const thursdays = ['2026-10-01', '2026-10-08', '2026-10-15', '2026-10-22', '2026-10-29', '2026-11-05', '2026-11-12', '2026-11-19'];
+    const values = [40, 45, 50, 55, 60, 42, 48, 52];
+    const recentArchive = thursdays.map((date, i) => ({
+      experience_id: EXP_A,
+      date,
+      hour: 13,
+      avg_wait_minutes: values[i],
+    }));
+    const { repo, state } = makeRepo({ recentArchive, crowdIndices: thanksgivingSeed('Magic Kingdom') });
+    await makeR23Service(repo, makePrediction({ [EXP_A]: 50 })).service.runDailyRecompute();
+
+    const row = state.waitForecastLogs.find((r) => r.lead_days === 3 && r.hour === 13);
+    expect(targetKey(row)).toBe('2026-11-26');
+    if (RECENT_AVG_APPLY_EVENT_LIFT) {
+      // Seed lift for thanksgiving = 1.2 (kappa 1: no observed rows), so 49 * 1.2.
+      expect(row.recent_avg_wait_minutes).toBeCloseTo(58.8, 6);
+      expect(row.recent_avg_wait_minutes).toBeGreaterThan(49);
+    } else {
+      expect(row.recent_avg_wait_minutes).toBeCloseTo(49, 6);
+    }
+    // An ordinary target in the same run is not lifted: lead 7 is a Monday with no history -> NULL.
+    expect(state.waitForecastLogs.find((r) => r.lead_days === 7 && r.hour === 13).recent_avg_wait_minutes).toBeNull();
+  });
+
+  it('(f) reads the archive once for today-55..today-1 at the four sampled hours', async () => {
+    const { repo } = makeRepo({ topExperiences: FOUR_PARKS });
+    await makeR23Service(repo, makePrediction({ [EXP_A]: 50 })).service.runDailyRecompute();
+
+    expect(repo.getRecentWaitArchive).toHaveBeenCalledTimes(1);
+    const [ids, fromKey, throughKey, hours] = repo.getRecentWaitArchive.mock.calls[0]!;
+    expect(ids).toEqual(FOUR_PARKS.map((r) => r.experience_id));
+    expect(fromKey).toBe('2026-09-29'); // 2026-11-23 minus 55 days
+    expect(throughKey).toBe('2026-11-22'); // never today: nothing from the capture day leaks in
+    expect([...hours]).toEqual([10, 13, 16, 19]);
+    if (RECENT_AVG_APPLY_EVENT_LIFT) {
+      expect(repo.getParkCrowdIndicesForParksAndMonths).toHaveBeenCalledTimes(1);
+      expect(repo.getParkCrowdIndicesForParksAndMonths).toHaveBeenCalledWith(
+        ['Magic Kingdom', 'EPCOT', 'Hollywood Studios', 'Animal Kingdom'],
+        [],
+      );
+    }
+  });
+});
+
+describe('Feature: crowd-calendar — R23 recent-average challenger reconcile (own tally, not version-gated)', () => {
+  const DAY_KEY = '2026-11-22';
+  function pending(overrides: Record<string, unknown> = {}) {
+    return {
+      experience_id: EXP_A,
+      date: new Date(`${DAY_KEY}T12:00:00-04:00`),
+      hour: 13,
+      lead_days: 1,
+      predicted_wait_minutes: 50,
+      raw_predicted_wait_minutes: 56,
+      forecasted_at: new Date('2026-11-21T17:00:00Z'),
+      challenger_wait_minutes: 47,
+      observed_wait_minutes: null,
+      error: null,
+      challenger_error: null,
+      raw_error: null,
+      model_version: 3,
+      recent_avg_wait_minutes: 41,
+      recent_avg_error: null,
+      ...overrides,
+    };
+  }
+  const observedAt = (avg: number) => ({
+    experience_id: EXP_A,
+    date: new Date(DAY_KEY),
+    hour: 13,
+    avg_wait_minutes: avg,
+    sample_count: 6,
+  });
+  const servedTallies = (a: any) => ({
+    mae: a.mae,
+    bias: a.bias,
+    sample_count: a.sample_count,
+    challenger_mae: a.challenger_mae,
+    challenger_bias: a.challenger_bias,
+    challenger_sample_count: a.challenger_sample_count,
+    raw_mae: a.raw_mae,
+    raw_bias: a.raw_bias,
+    raw_sample_count: a.raw_sample_count,
+    raw_model_version: a.raw_model_version,
+  });
+
+  async function reconcile(logs: any[], accuracies: any[] = []) {
+    const made = makeRepo({ pendingLogs: logs, archiveHours: [observedAt(44)], waitForecastAccuracies: accuracies });
+    await makeR23Service(made.repo, makePrediction({ [EXP_A]: 40 })).service.runDailyRecompute();
+    return made.state;
+  }
+
+  it('(g) writes recent_avg_error and seeds a separate tally from it', async () => {
+    const state = await reconcile([pending()]);
+    const update = state.reconciliationUpdates[0]!;
+    expect(update.error).toBeCloseTo(6, 6); // 50 - 44
+    expect(update.raw_error).toBeCloseTo(12, 6); // 56 - 44
+    expect(update.challenger_error).toBeCloseTo(3, 6); // 47 - 44
+    expect(update.recent_avg_error).toBeCloseTo(-3, 6); // 41 - 44
+
+    const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    expect(acc.recent_avg_mae).toBeCloseTo(3, 6);
+    expect(acc.recent_avg_bias).toBeCloseTo(-3, 6);
+    expect(acc.recent_avg_sample_count).toBe(1);
+  });
+
+  it('(g) leaves the served, raw and shared challenger tallies identical to a run without the recent value', async () => {
+    const existing = accRow({
+      lead_days: 1, mae: 5, bias: 2, sample_count: 40,
+      challenger_mae: 4, challenger_bias: 1, challenger_sample_count: 35,
+      raw_mae: 8, raw_bias: 6, raw_sample_count: 40, raw_model_version: 3,
+      recent_avg_mae: 7, recent_avg_bias: -1, recent_avg_sample_count: 20,
+    });
+    const withRecent = await reconcile([pending()], [{ ...existing }]);
+    const withoutRecent = await reconcile([pending({ recent_avg_wait_minutes: null })], [{ ...existing }]);
+
+    const accWith = withRecent.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    const accWithout = withoutRecent.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    expect(servedTallies(accWith)).toEqual(servedTallies(accWithout));
+    const strip = ({ recent_avg_error: _omit, ...rest }: any) => rest;
+    expect(strip(withRecent.reconciliationUpdates[0])).toEqual(strip(withoutRecent.reconciliationUpdates[0]));
+
+    // The recent tally EMAs with its OWN sample count (20), not the served one (40).
+    const w = 2 / (20 + 2);
+    expect(accWith.recent_avg_mae).toBeCloseTo(7 + w * (3 - 7), 6);
+    expect(accWith.recent_avg_bias).toBeCloseTo(-1 + w * (-3 - -1), 6);
+    expect(accWith.recent_avg_sample_count).toBe(21);
+    // A NULL recent value leaves its tally untouched.
+    expect(accWithout.recent_avg_mae).toBe(7);
+    expect(accWithout.recent_avg_bias).toBe(-1);
+    expect(accWithout.recent_avg_sample_count).toBe(20);
+    expect(withoutRecent.reconciliationUpdates[0]!.recent_avg_error).toBeNull();
+  });
+
+  it('(g) a model_version 1 row still feeds the recent tally (the raw tally stays gated)', async () => {
+    const stale = accRow({ lead_days: 1, raw_mae: 16, raw_bias: 14, raw_sample_count: 300, raw_model_version: 1 });
+    const state = await reconcile([pending({ model_version: 1 })], [stale]);
+
+    const acc = state.waitForecastAccuracies.find((a) => a.lead_days === 1);
+    expect(acc.recent_avg_sample_count).toBe(1);
+    expect(acc.recent_avg_bias).toBeCloseTo(-3, 6);
+    // R21.8 still holds for the raw tally on the same row.
+    expect(acc.raw_sample_count).toBe(300);
+    expect(acc.raw_bias).toBe(14);
   });
 });

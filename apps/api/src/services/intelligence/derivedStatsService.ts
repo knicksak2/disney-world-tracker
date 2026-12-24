@@ -6,7 +6,21 @@ import type {
   WaitForecastAccuracyRow,
 } from './IntelligenceRepo.js';
 import { updateAccuracy } from './calibration.js';
-import { CROWD_FORECAST_MODEL_VERSION, isCurrentCrowdModelVersion } from './crowdFactorInputs.js';
+import {
+  CROWD_FORECAST_MODEL_VERSION,
+  isCurrentCrowdModelVersion,
+  scheduleDateKey,
+} from './crowdFactorInputs.js';
+import {
+  RECENT_AVG_APPLY_EVENT_LIFT,
+  RECENT_AVG_WINDOW_DAYS,
+  eventLiftFor,
+  fitEventLifts,
+  recentAverageChallengerWait,
+  type CrowdIndexRow,
+  type EventLiftTable,
+  type WaitHistoryPoint,
+} from './recentAverageChallenger.js';
 import {
   applyWaitBiasCorrection,
   crowdMultiplierVariant,
@@ -299,9 +313,19 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
     const todayEastern = new Date(`${todayStr}T12:00:00-04:00`);
     const logs: WaitForecastLogRow[] = [];
 
+    // R23 (shadow only): the recent-average challenger's inputs, read once per run.
+    const recentAvg = await loadRecentAverageInputs(
+      tracked.map((r) => r.experience_id),
+      [...byPark.keys()],
+      todayEastern,
+    );
+
     for (const [park, experienceIds] of byPark) {
+      const parkLifts = recentAvg?.liftsByPark.get(park) ?? null;
+      const liftFor = (dateKey: string) => eventLiftFor(parkLifts, dateKey);
       for (const lead of WAIT_FORECAST_LEAD_DAYS) {
         const targetDate = new Date(todayEastern.getTime() + lead * 86400000);
+        const targetDateKey = targetDate.toISOString().split('T')[0]!;
         try {
           // R20.4: the raw-aware read when available; a prediction service
           // without it (test fakes) serves raw, so raw == served.
@@ -364,6 +388,17 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
                 }
               }
 
+              // R23: a third, independent shadow model in its own column. It
+              // reads none of the values above, so it cannot change them.
+              const recentAvgWaitMinutes = recentAvg
+                ? recentAverageChallengerWait({
+                    targetDateKey,
+                    captureDateKey: todayStr,
+                    history: recentAvg.history.get(`${experienceId}|${hour}`) ?? [],
+                    liftFor,
+                  })
+                : null;
+
               logs.push({
                 experience_id: experienceId,
                 date: targetDate,
@@ -378,6 +413,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
                 raw_predicted_wait_minutes: raw,
                 raw_error: null,
                 model_version: CROWD_FORECAST_MODEL_VERSION,
+                recent_avg_wait_minutes: recentAvgWaitMinutes,
               });
             }
           }
@@ -393,6 +429,64 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       { tracked: tracked.length, parks: byPark.size, rows: logs.length },
       `Captured ${logs.length} wait forecast rows across ${tracked.length} experiences`,
     );
+  }
+
+  /**
+   * R23.1/R23.7: loads the recent-average challenger's inputs once per capture run:
+   * the tracked rides' archive means for today - (56 - min lead) .. today - 1 (enough
+   * for every lead's window) and, when the event lift is on, each park's learned lift
+   * table at cutoff today - 1. Best-effort: a missing method (test fakes) or a failed
+   * read returns null, and capture writes every row with no challenger value.
+   */
+  async function loadRecentAverageInputs(
+    experienceIds: string[],
+    parks: string[],
+    todayEastern: Date,
+  ): Promise<{
+    history: Map<string, WaitHistoryPoint[]>;
+    liftsByPark: Map<string, EventLiftTable>;
+  } | null> {
+    if (typeof repo.getRecentWaitArchive !== 'function') return null;
+    if (RECENT_AVG_APPLY_EVENT_LIFT && typeof repo.getParkCrowdIndicesForParksAndMonths !== 'function') {
+      return null;
+    }
+    const dayKey = (offsetDays: number) =>
+      new Date(todayEastern.getTime() + offsetDays * 86400000).toISOString().split('T')[0]!;
+    const yesterdayKey = dayKey(-1);
+    try {
+      const archive = await repo.getRecentWaitArchive(
+        experienceIds,
+        dayKey(-(RECENT_AVG_WINDOW_DAYS - Math.min(...WAIT_FORECAST_LEAD_DAYS))),
+        yesterdayKey,
+        WAIT_FORECAST_HOURS,
+      );
+      const history = new Map<string, WaitHistoryPoint[]>();
+      for (const row of archive) {
+        const key = `${row.experience_id}|${row.hour}`;
+        const list = history.get(key) ?? [];
+        list.push({ dateKey: scheduleDateKey(row.date), avgWaitMinutes: Number(row.avg_wait_minutes) });
+        history.set(key, list);
+      }
+
+      const liftsByPark = new Map<string, EventLiftTable>();
+      if (RECENT_AVG_APPLY_EVENT_LIFT) {
+        const crowdRows = await repo.getParkCrowdIndicesForParksAndMonths(parks, []);
+        const rowsByPark = new Map<string, CrowdIndexRow[]>();
+        for (const row of crowdRows) {
+          if (row.source !== 'seed' && row.source !== 'observed') continue;
+          const list = rowsByPark.get(row.park) ?? [];
+          list.push({ dateKey: scheduleDateKey(row.date), crowdIndex: Number(row.crowd_index), source: row.source });
+          rowsByPark.set(row.park, list);
+        }
+        for (const park of parks) {
+          liftsByPark.set(park, fitEventLifts({ rows: rowsByPark.get(park) ?? [], cutoffDateKey: yesterdayKey }));
+        }
+      }
+      return { history, liftsByPark };
+    } catch (err) {
+      logger.warn({ err }, 'Failed to load recent-average challenger inputs (R23); capturing without it');
+      return null;
+    }
   }
 
   /**
@@ -446,6 +540,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       error: number;
       challenger_error: number | null;
       raw_error: number;
+      recent_avg_error: number | null;
     }> = [];
 
     // Accuracy is accumulated in memory across this batch, then written once.
@@ -475,6 +570,9 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
       // corrected then, so the served prediction IS the raw one.
       const rawPredicted = log.raw_predicted_wait_minutes ?? log.predicted_wait_minutes;
       const rawError = rawPredicted - observedWait;
+      // R23.6: the recent-average challenger's error; null when it had no value.
+      const recentAvgError =
+        log.recent_avg_wait_minutes != null ? log.recent_avg_wait_minutes - observedWait : null;
 
       updates.push({
         experience_id: log.experience_id,
@@ -485,6 +583,7 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
         error,
         challenger_error: challengerError,
         raw_error: rawError,
+        recent_avg_error: recentAvgError,
       });
 
       const key = `${log.experience_id}|${log.lead_days}`;
@@ -501,6 +600,9 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
         raw_bias: null,
         raw_sample_count: 0,
         raw_model_version: CROWD_FORECAST_MODEL_VERSION,
+        recent_avg_mae: null,
+        recent_avg_bias: null,
+        recent_avg_sample_count: 0,
       };
 
       const weight = 2 / (Math.min(acc.sample_count, ACCURACY_EMA_MAX_SAMPLES) + 2);
@@ -554,6 +656,22 @@ export function createDerivedStatsService(deps: DerivedStatsServiceDeps): Derive
         acc.challenger_mae = cUpdated.mae;
         acc.challenger_bias = cUpdated.bias;
         acc.challenger_sample_count = cUpdated.sampleCount;
+      }
+
+      // R23.6: the recent-average challenger keeps its OWN tally. Not gated on
+      // model_version: it never reads the crowd forecast, so a crowd model
+      // change does not invalidate it.
+      if (recentAvgError !== null) {
+        const recentCount = acc.recent_avg_sample_count ?? 0;
+        const raWeight = 2 / (Math.min(recentCount, ACCURACY_EMA_MAX_SAMPLES) + 2);
+        const raUpdated = updateAccuracy(
+          { mae: acc.recent_avg_mae ?? 0, bias: acc.recent_avg_bias ?? 0, sampleCount: recentCount },
+          recentAvgError,
+          raWeight,
+        );
+        acc.recent_avg_mae = raUpdated.mae;
+        acc.recent_avg_bias = raUpdated.bias;
+        acc.recent_avg_sample_count = raUpdated.sampleCount;
       }
 
       accByKey.set(key, acc);
