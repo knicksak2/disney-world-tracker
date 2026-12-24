@@ -300,6 +300,7 @@ Added by the `trip-budget` spec. `classifyPurchase` returns a kind only for `typ
 ## Error Handling
 
 - **Slow/failing upstream during a pass:** the endpoint has already returned `202`, so the caller is never blocked; the pass runs async, bounded by the Live_Service deadline, and isolates the failing park (Property 5). Errors are logged, not surfaced to the cron.
+- **Slow/hung weather fetch during a pass (R3.11, Property 34):** the pass waits at most `WEATHER_STEP_TIMEOUT_MS` for Open-Meteo, logs a warning and samples waits without that pass's observation. The overlap guard would otherwise skip every later tick, so a stall in a side observation must never hold the pass. Skipped overlapping ticks log at `warn` with the in-flight pass's start time.
 - **Live_Service / schedule timeout or failure (prediction path):** best-effort within the existing deadline; prediction falls back to the model + Standard Operating Hours.
 - **Missing LL price / schedule gap for a date:** the forecast uses the remaining features; a null LL price is treated as "unknown," not zero.
 - **Thin or empty stores:** tier fallback (Property 1) and neutral 1.0 multiplier (R2.4) keep predictions finite.
@@ -354,6 +355,7 @@ Concrete defaults so nothing is left to guess. Override via env where noted.
 ### Constants (defaults)
 - **WDW location:** lat `28.3852`, lon `-81.5639` (single Open-Meteo point).
 - **Sampling debounce:** at most once per `5` min, measured from the pass **start** — deliberately below the ~`10`-min keep-alive cadence so every keep-alive pass samples (R2.4). It must never equal the cron interval nor be stamped at pass completion: a `10`-min window stamped at completion drops every other `10`-min pass (~`20`-min effective rate). Refresh schedule/LL signals at most once per `24` h.
+- **Weather step limit (R3.11):** `WEATHER_STEP_TIMEOUT_MS = 10000` in `samplingService.ts`; no env var. Normal passes take 2-15 s in total. On timeout the pass does not wait for the call; the weather client caches a late success, so the next pass stores it.
 - **Core hours (crowd index):** `10:00`–`17:00` ET, operating rides only.
 - **EMA:** shape/season/crowd updates use weight `alpha = 2 / (N + 1)` with `sample_count N` capped at `500` (≈ season-scale half-life; recent data dominates once mature).
 - **Tier-1 reliability threshold:** a season-resolved bucket is used only at `sample_count >= 30`, else fall back to shape × crowd.
@@ -577,6 +579,12 @@ For any arbitrary set of historical daily showtime signals across trailing dates
 *For any* WDW Passport level `1–10` and park baseline, `normalizeSeedLevel` returns a ratio clamped to `[0.4, 3.0]` using `1.0 + (level − parkBaseline) / DISPLAY_LEVEL_SLOPE`, rounded to 3 decimals; `runSeedCrowdIndex` uses the park's empirical mean across all loaded files when `>= SEED_BASELINE_MIN_DAYS` (`30`) rows exist for that park and `5.0` otherwise. `IntelligenceRepo.upsertParkCrowdIndices` deduplicates by `(park, toDateKey(date))` and binds `toDateKey(date)` for `$2::date[]` so UTC-midnight `Date` values are never shifted backward by local timezone.
 
 **Validates: Requirements 22.4**
+
+### Property 34: A slow weather call cannot block wait sampling
+
+*For any* sampling pass whose `getWDWWeather()` never settles, the pass samples every park, records `outcome: 'success'` and finishes within `WEATHER_STEP_TIMEOUT_MS` (`10000` ms) of reaching the weather step; a following cron tick one interval later samples too instead of meeting the overlap guard. A weather call that resolves inside the limit still stores its observation, and a rejection arriving after the limit changes nothing. A tick skipped by the overlap guard logs at `warn` with `inFlightPassStartedAt`. Covered by `samplingWeatherBound.test.ts` (fake timers).
+
+**Validates: Requirements 3.10, 3.11, 10.1**
 
 ## Cross-Spec Dependencies & Build Order
 

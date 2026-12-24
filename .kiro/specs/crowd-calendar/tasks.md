@@ -391,6 +391,12 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
   - [x] 26.7 Re-seed `park_crowd_index` (`source = 'seed'` only) in Neon (`.env.dev`), confirm `source = 'observed'` count is unchanged and Feb 2027 reflects Presidents' Day week at 7–8/10, then run `npm run verify`.
     - _Requirements: 22.4, 22.5_
 
+- [x] 27. Bound the weather step so it cannot block wait sampling (R3.11, Property 34)
+  - [x] 27.1 `samplingService.ts`: add `WEATHER_STEP_TIMEOUT_MS = 10000`; race `getWDWWeather()` against it and sample waits on timeout; log a skipped overlapping tick at `warn` with `inFlightPassStartedAt`.
+    - _Requirements: 3.10, 3.11, 10.1_
+  - [x] 27.2 `samplingWeatherBound.test.ts` (fake timers): hung weather still samples and records success, finishes at exactly the limit, the next cron tick still samples, fast weather is still stored, a late rejection is swallowed, and the overlap warn carries the in-flight start time. All but the fast-weather case fail on the unbounded pass.
+    - _Requirements: 3.10, 3.11, 10.1_
+
 ## Task Dependency Graph
 
 ```json
@@ -437,7 +443,8 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     { "id": 38, "tasks": ["25.3", "25.6"] },
     { "id": 39, "tasks": ["25.4", "25.7"] },
     { "id": 40, "tasks": ["25.8"] },
-    { "id": 41, "tasks": ["26.1", "26.2", "26.3", "26.4", "26.5", "26.6", "26.7"] }
+    { "id": 41, "tasks": ["26.1", "26.2", "26.3", "26.4", "26.5", "26.6", "26.7"] },
+    { "id": 42, "tasks": ["27.1", "27.2"] }
   ]
 }
 ```

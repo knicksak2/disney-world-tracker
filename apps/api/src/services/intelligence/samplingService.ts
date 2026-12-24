@@ -52,6 +52,16 @@ const CROWD_INDEX_PARKS = new Set<string>([
 
 export const SAMPLING_RUNS_RETENTION_DAYS = 30;
 
+/**
+ * Longest a sampling pass waits for the weather observation before it samples
+ * waits anyway (R3.11). Weather is a side observation; wait sampling must never
+ * depend on it. Measured on Neon, Nov 6-Dec 22 2026: one weather call stalled
+ * on Open-Meteo's 429 `Retry-After` until 00:00 UTC, the overlap guard skipped
+ * every cron tick behind it, and most days kept only 5-8 sampled hours.
+ * Normal passes take 2-15 s in total, so 10 s is generous for one HTTP call.
+ */
+export const WEATHER_STEP_TIMEOUT_MS = 10_000;
+
 export interface SamplingPassStats {
   parksSampledCount: number;
   experiencesMappedCount: number;
@@ -82,13 +92,19 @@ export function createSamplingService(deps: SamplingServiceDeps): SamplingServic
   const clock = deps.now ?? (() => new Date());
   
   let isRunning = false;
+  let runningSince: Date | null = null;
   let lastSampleStart = 0;
   let lastRecomputeTime = 0;
   
   return {
     async runSamplingPass(): Promise<void> {
       if (isRunning) {
-        logger.debug('Sampling pass already running, skipping overlap');
+        // warn, not debug: a skipped tick writes no sampling_runs row, so this
+        // line is the only trace of a pass blocking the cron (R3.11).
+        logger.warn(
+          { inFlightPassStartedAt: runningSince?.toISOString() ?? null },
+          'Sampling pass already running, skipping overlap',
+        );
         return;
       }
       
@@ -105,6 +121,7 @@ export function createSamplingService(deps: SamplingServiceDeps): SamplingServic
       }
       
       isRunning = true;
+      runningSince = now;
       lastSampleStart = now.getTime();
       const startedAt = now;
       try {
@@ -140,19 +157,47 @@ export function createSamplingService(deps: SamplingServiceDeps): SamplingServic
         logger.error({ err }, 'Sampling pass failed fatally');
       } finally {
         isRunning = false;
+        runningSince = null;
       }
     }
   };
 
-  async function executePass(now: Date) {
+  /**
+   * Fetch weather for at most WEATHER_STEP_TIMEOUT_MS (R3.11). On timeout the
+   * pass carries on without this pass's observation and does not wait for the
+   * call. The late result is dropped here; the weather client caches a late
+   * success, so the next pass stores it.
+   */
+  async function captureWeather(): Promise<void> {
+    const fetchPromise = weatherClient.getWDWWeather();
+    // Keep a late rejection from surfacing as an unhandled rejection.
+    fetchPromise.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), WEATHER_STEP_TIMEOUT_MS);
+      (timer as { unref?: () => void }).unref?.();
+    });
     try {
-      const weather = await weatherClient.getWDWWeather();
-      if (weather.current) {
-        await repo.upsertWeatherObservations([weather.current]);
+      const result = await Promise.race([fetchPromise, timedOut]);
+      if (result === 'timeout') {
+        logger.warn(
+          { timeoutMs: WEATHER_STEP_TIMEOUT_MS },
+          'Weather fetch exceeded the sampling time limit; sampling waits without it',
+        );
+        return;
+      }
+      if (result.current) {
+        await repo.upsertWeatherObservations([result.current]);
       }
     } catch (err) {
       logger.warn({ err }, 'Weather sampling failed');
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  async function executePass(now: Date) {
+    await captureWeather();
 
     // Daily recomputes (Task 4.5)
     if (deps.derivedStatsService && now.getTime() - lastRecomputeTime > 86400000) {
