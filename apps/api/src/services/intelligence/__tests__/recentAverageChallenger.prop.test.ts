@@ -75,8 +75,8 @@ function toCrowdRows(rows: Array<{ offset: number; ci: number; seed: boolean }>)
 }
 
 describe('recentAverageChallenger properties', () => {
-  // Feature: crowd-calendar, Property 34: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
-  it('Property 34 (i): history outside [D - 56, C - 1] never changes the output', () => {
+  // Feature: crowd-calendar, Property 35: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
+  it('Property 35 (i): history outside [D - 56, C - 1] never changes the output', () => {
     fc.assert(
       fc.property(targetArb, historyArb, historyArb, fc.integer({ min: 1, max: 1000 }), (t, inPts, outPts, seed) => {
         const targetDay = BASE_DAY + t.offset;
@@ -95,8 +95,8 @@ describe('recentAverageChallenger properties', () => {
     );
   });
 
-  // Feature: crowd-calendar, Property 34: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
-  it('Property 34 (i): crowd rows after the cutoff never change the fitted lifts or kappa', () => {
+  // Feature: crowd-calendar, Property 35: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
+  it('Property 35 (i): crowd rows after the cutoff never change the fitted lifts or kappa', () => {
     fc.assert(
       fc.property(crowdRowsArb, crowdRowsArb, fc.integer({ min: 0, max: 500 }), (before, after, cutoffOffset) => {
         const cutoffDay = BASE_DAY + cutoffOffset;
@@ -112,8 +112,8 @@ describe('recentAverageChallenger properties', () => {
     );
   });
 
-  // Feature: crowd-calendar, Property 34: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
-  it('Property 34 (ii): with liftFor = 1 it equals the brief SQL plain baseline', () => {
+  // Feature: crowd-calendar, Property 35: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
+  it('Property 35 (ii): with liftFor = 1 it equals the brief SQL plain baseline', () => {
     fc.assert(
       fc.property(targetArb, historyArb, (t, pts) => {
         const targetDay = BASE_DAY + t.offset;
@@ -132,8 +132,8 @@ describe('recentAverageChallenger properties', () => {
     );
   });
 
-  // Feature: crowd-calendar, Property 34: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
-  it('Property 34 (iii): a uniform lift on every day leaves the plain mean unchanged', () => {
+  // Feature: crowd-calendar, Property 35: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
+  it('Property 35 (iii): a uniform lift on every day leaves the plain mean unchanged', () => {
     fc.assert(
       fc.property(targetArb, historyArb, fc.double({ min: 0.7, max: 1.6, noNaN: true }), (t, pts, c) => {
         const targetDay = BASE_DAY + t.offset;
@@ -151,8 +151,8 @@ describe('recentAverageChallenger properties', () => {
     );
   });
 
-  // Feature: crowd-calendar, Property 34: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
-  it('Property 34 (iv): scaling every history value by c > 0 scales the output by c, and the output is >= 0', () => {
+  // Feature: crowd-calendar, Property 35: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
+  it('Property 35 (iv): scaling every history value by c > 0 scales the output by c, and the output is >= 0', () => {
     fc.assert(
       fc.property(
         targetArb,
@@ -184,8 +184,8 @@ describe('recentAverageChallenger properties', () => {
     );
   });
 
-  // Feature: crowd-calendar, Property 34: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
-  it('Property 34 (v): every fitted lift is within [0.7, 1.6] and kappa within [0.5, 2.0]', () => {
+  // Feature: crowd-calendar, Property 35: The recent-average challenger is leak-free, bounded, and reduces to the plain baseline when lifts are neutral
+  it('Property 35 (v): every fitted lift is within [0.7, 1.6] and kappa within [0.5, 2.0]', () => {
     fc.assert(
       fc.property(crowdRowsArb, fc.integer({ min: 0, max: 500 }), (rows, cutoffOffset) => {
         const table = fitEventLifts({ rows: toCrowdRows(rows), cutoffDateKey: keyOfDay(BASE_DAY + cutoffOffset) });

@@ -397,6 +397,20 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
   - [x] 27.2 `samplingWeatherBound.test.ts` (fake timers): hung weather still samples and records success, finishes at exactly the limit, the next cron tick still samples, fast weather is still stored, a late rejection is swallowed, and the overlap warn carries the in-flight start time. All but the fast-weather case fail on the unbounded pass.
     - _Requirements: 3.10, 3.11, 10.1_
 
+- [x] 28. Recent-average event-adjusted shadow wait challenger (R23, Properties 35–36)
+  - [x] 28.1 Model: `seasonalEventKey` in `seasonalPrior.ts` (one rule table, `seasonalPrior` output unchanged) and the pure `recentAverageChallenger.ts` (`fitEventLifts`, `eventLiftFor`, `recentAverageChallengerWait`, constants).
+    - _Requirements: 23.1, 23.2, 23.3, 23.4, 23.8_
+  - [x] 28.2 Backtest Sep 1–Dec 18 2026 on Neon (read-only) with the shipped module, the plain baseline cross-checked against server-side SQL, and the pre-registered `RECENT_AVG_APPLY_EVENT_LIFT` rule applied. Numbers in the design's Testing Strategy; script and output live outside the repo.
+    - _Requirements: 23.11_
+  - [x] 28.3 Migration `0084_wait_forecast_recent_avg_challenger.sql` and repo surface: frozen `recent_avg_wait_minutes`, `recent_avg_error`, the `recent_avg_*` tally columns, and `getRecentWaitArchive`.
+    - _Requirements: 23.5, 23.6, 23.10_
+  - [x] 28.4 Capture and reconcile wiring in `derivedStatsService.ts`: one best-effort input read per run, the value on every row at all four parks, and a separate EMA tally that is not version-gated. `predictionService.ts` unchanged.
+    - _Requirements: 23.6, 23.7, 23.9_
+  - [x] 28.5 Tests: `recentAverageChallenger.test.ts`, `recentAverageChallenger.prop.test.ts` and `seasonalPrior.test.ts` (Property 35); `waitForecastAccuracy.test.ts` (four-park capture, served/raw/3A/Step-4 differential, failed reads, under-3 days, Thanksgiving lift, read bounds, separate tally) and `waitArchive.livedb.test.ts` plus `migration0084.test.ts` (Property 36).
+    - _Requirements: 23.1, 23.2, 23.3, 23.4, 23.5, 23.6, 23.7, 23.8, 23.10_
+  - [x] 28.6 Spec and docs: Requirement 23, Properties 35–36, the migration 0084 section, the Constants and Testing Strategy bullets, this task and wave 43; `docs/features.md` Wait forecasting row and snapshot line. No README, `.env.example` or `render.yaml` change (no env var, script or endpoint added).
+    - _Requirements: 23.9_
+
 ## Task Dependency Graph
 
 ```json
@@ -444,7 +458,8 @@ Implementation is **TypeScript**, reusing existing infrastructure: the `Live_Ser
     { "id": 39, "tasks": ["25.4", "25.7"] },
     { "id": 40, "tasks": ["25.8"] },
     { "id": 41, "tasks": ["26.1", "26.2", "26.3", "26.4", "26.5", "26.6", "26.7"] },
-    { "id": 42, "tasks": ["27.1", "27.2"] }
+    { "id": 42, "tasks": ["27.1", "27.2"] },
+    { "id": 43, "tasks": ["28.1", "28.2", "28.3", "28.4", "28.5", "28.6"] }
   ]
 }
 ```

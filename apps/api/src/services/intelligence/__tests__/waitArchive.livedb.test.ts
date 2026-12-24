@@ -688,7 +688,7 @@ describe.skipIf(!DB_AVAILABLE)('wait_forecast_log SQL guarantees (live Postgres)
     expect(lead3!.raw_model_version).toBe(3);
   });
 
-  // Feature: crowd-calendar, Property 35 (R23.5): the recent-average challenger
+  // Feature: crowd-calendar, Property 36 (R23.5): the recent-average challenger
   // lives in its own columns and is frozen at insert like the raw value.
   describe('recent-average challenger columns (R23)', () => {
     async function recentRows() {
